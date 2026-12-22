@@ -2,6 +2,7 @@
 """Bridge autonomous agent execution to system integration tools."""
 
 import json
+import math
 from typing import Callable, Mapping, Protocol
 from uuid import UUID
 
@@ -15,6 +16,12 @@ from seven.core.agents.tools.models import ToolCall, ToolResult
 from seven.core.agents.tools.registry import ToolRegistry
 
 
+ToolCallBuilder = Callable[
+    [AgentTask, AgentStep, Mapping[UUID, str]],
+    ToolCall,
+]
+
+
 class ToolEngine(Protocol):
     """Define the execution engine contract."""
 
@@ -24,12 +31,6 @@ class ToolEngine(Protocol):
         context: ToolExecutionContext | None = None,
     ) -> ToolResult:
         """Execute a registered tool call."""
-
-
-ToolCallBuilder = Callable[
-    [AgentTask, AgentStep, Mapping[UUID, str]],
-    ToolCall,
-]
 
 
 class IntegrationToolExecutor(Executor):
@@ -69,9 +70,18 @@ class IntegrationToolExecutor(Executor):
         ):
             raise TypeError("confirmation_timeout_seconds must be a number.")
 
-        if confirmation_timeout_seconds <= 0:
+        try:
+            timeout = float(confirmation_timeout_seconds)
+        except (OverflowError, ValueError):
             raise ValueError(
-                "confirmation_timeout_seconds must be greater than zero."
+                "confirmation_timeout_seconds must be finite and greater "
+                "than zero."
+            ) from None
+
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError(
+                "confirmation_timeout_seconds must be finite and greater "
+                "than zero."
             )
 
         self._tool_engine = tool_engine
@@ -79,9 +89,7 @@ class IntegrationToolExecutor(Executor):
         self._tool_registry = tool_registry
         self._safety_policy = safety_policy
         self._confirmation_manager = confirmation_manager
-        self._confirmation_timeout_seconds = float(
-            confirmation_timeout_seconds
-        )
+        self._confirmation_timeout_seconds = timeout
 
     async def execute(
         self,
@@ -90,6 +98,12 @@ class IntegrationToolExecutor(Executor):
         context: Mapping[UUID, str],
     ) -> str:
         """Execute an agent step through the protected tool system."""
+        if not isinstance(task, AgentTask):
+            raise TypeError("task must be an AgentTask instance.")
+
+        if not isinstance(step, AgentStep):
+            raise TypeError("step must be an AgentStep instance.")
+
         if not isinstance(context, Mapping):
             raise TypeError("context must be a mapping.")
 
@@ -171,9 +185,7 @@ class IntegrationToolExecutor(Executor):
         )
 
         if not decision.approved:
-            raise PermissionError(
-                decision.reason or reason
-            )
+            raise PermissionError(decision.reason or reason)
 
         if not self._confirmation_manager.consume_approval(
             request.request_id,
