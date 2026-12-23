@@ -337,6 +337,10 @@ class ConfirmationManager:
             if request.status is not ConfirmationStatus.APPROVED:
                 return False
 
+            if datetime.now(UTC) >= request.expires_at:
+                self._expire_approved_request_locked(request)
+                return False
+
             if (
                 request.call_id != call.call_id
                 or request.tool_name != call.tool_name
@@ -350,7 +354,7 @@ class ConfirmationManager:
             )
 
             return True
-
+        
     def _schedule_future_result_locked(
         self,
         request_id: UUID,
@@ -407,8 +411,33 @@ class ConfirmationManager:
 
         return decision
 
+    def _expire_approved_request_locked(
+        self,
+        request: ConfirmationRequest,
+    ) -> ConfirmationDecision:
+        """Expire an approved request that was not consumed in time."""
+        if request.status is not ConfirmationStatus.APPROVED:
+            raise ValueError("Only approved requests can expire here.")
+
+        decision = ConfirmationDecision(
+            request_id=request.request_id,
+            status=ConfirmationStatus.EXPIRED,
+            decided_by="system",
+            reason="Approval expired before execution.",
+        )
+
+        self._requests[request.request_id] = replace(
+            request,
+            status=ConfirmationStatus.EXPIRED,
+        )
+        self._decisions[request.request_id] = decision
+
+        return decision
+    
     def _prune_history(self) -> None:
         """Remove oldest terminal requests when history capacity is needed."""
+        now = datetime.now(UTC)
+
         terminal_statuses = {
             ConfirmationStatus.REJECTED,
             ConfirmationStatus.EXPIRED,
@@ -419,7 +448,13 @@ class ConfirmationManager:
             (
                 request
                 for request in self._requests.values()
-                if request.status in terminal_statuses
+                if (
+                    request.status in terminal_statuses
+                    or (
+                        request.status is ConfirmationStatus.APPROVED
+                        and now >= request.expires_at
+                    )
+                )
             ),
             key=lambda request: request.created_at,
         )

@@ -401,6 +401,168 @@
                 </footer>
             </section>
 
+            
+            <!-- CONVERSATIONS PAGE -->
+            <section
+                class="workspace conversations-page page"
+                id="conversations-page"
+                data-page="conversations"
+                aria-label="Conversation history"
+                hidden
+            >
+                <div class="conversations-header">
+                    <div>
+                        <span class="section-label">CHAT HISTORY</span>
+                        <h1 class="conversations-title">CONVERSATIONS<span>.</span></h1>
+                        <p class="conversations-description">
+                            Access and manage your previous conversations.
+                        </p>
+                    </div>
+
+                    <button
+                        type="button"
+                        class="conversation-new-button"
+                        id="conversation-new"
+                    >
+                        + NEW CONVERSATION
+                    </button>
+                </div>
+
+                <div class="conversations-layout">
+                    <!-- Conversation list -->
+                    <aside class="conversation-list-panel">
+                        <div class="conversation-list-heading">
+                            <h2>YOUR CONVERSATIONS</h2>
+                            <span id="conversation-list-count">0 RECORDS</span>
+                        </div>
+
+                        <label class="visually-hidden" for="conversation-search">
+                            Search conversations
+                        </label>
+
+                        <input
+                            type="search"
+                            id="conversation-search"
+                            class="conversation-search"
+                            placeholder="Search conversations..."
+                            autocomplete="off"
+                        >
+
+                        <div
+                            class="conversation-list"
+                            id="conversation-list"
+                            aria-live="polite"
+                        >
+                            <div
+                                class="conversation-empty-state"
+                                id="conversation-empty-state"
+                            >
+                                <span aria-hidden="true">7</span>
+                                <h3>NO CONVERSATIONS</h3>
+                                <p>Your conversation history will appear here.</p>
+                            </div>
+                        </div>
+                    </aside>
+
+                    <!-- Selected conversation -->
+                    <section
+                        class="conversation-detail-panel"
+                        aria-label="Selected conversation"
+                    >
+                        <header class="conversation-detail-header">
+                            <div>
+                                <span class="section-label">ACTIVE SESSION</span>
+                                <h2 id="active-conversation-title">
+                                    NO CONVERSATION SELECTED
+                                </h2>
+                            </div>
+
+                            <div class="conversation-management">
+                                <button
+                                    type="button"
+                                    id="conversation-rename"
+                                    disabled
+                                >
+                                    RENAME
+                                </button>
+
+                                <button
+                                    type="button"
+                                    id="conversation-delete"
+                                    disabled
+                                >
+                                    DELETE
+                                </button>
+                            </div>
+                        </header>
+
+                        <div
+                            class="conversation-history"
+                            id="conversation-history"
+                            aria-live="polite"
+                            aria-label="Conversation messages"
+                        >
+                            <div class="conversation-detail-empty">
+                                <span aria-hidden="true">7</span>
+                                <h3>READY WHEN YOU ARE.</h3>
+                                <p>
+                                    Select a conversation from the list
+                                    or start a new one.
+                                </p>
+                            </div>
+                        </div>
+
+                        <form
+                            class="composer conversation-composer"
+                            id="history-message-form"
+                            aria-label="Continue conversation"
+                        >
+                            <div class="composer-input-wrapper">
+                                <div class="composer-field">
+                                    <textarea
+                                        id="history-message-input"
+                                        name="message"
+                                        placeholder="Continue this conversation..."
+                                        rows="1"
+                                        maxlength="4000"
+                                        aria-label="Continue conversation with S7VEN"
+                                        autocomplete="off"
+                                        disabled
+                                    ></textarea>
+                                </div>
+
+                                <div class="composer-meta">
+                                    <span>ENTER TO SEND · SHIFT + ENTER FOR NEW LINE</span>
+                                    <span id="history-character-counter">
+                                        0 / 4000
+                                    </span>
+                                </div>
+                            </div>
+
+                            <button
+                                class="send-button"
+                                id="history-send-button"
+                                type="submit"
+                                aria-label="Send message"
+                                disabled
+                            >
+                                <span class="send-button-icon" aria-hidden="true">
+                                    <svg class="icon icon-fill">
+                                        <use href="#icon-send"/>
+                                    </svg>
+                                </span>
+                            </button>
+                        </form>
+                    </section>
+                </div>
+
+                <footer class="workspace-footer">
+                    <span>S7VEN CONVERSATION SYSTEM.</span>
+                    <span>YOUR DATA. YOUR CONTROL.</span>
+                </footer>
+            </section>
+
+
             <!-- SETTINGS PAGE -->
             <section
                 class="workspace settings-page page"
@@ -884,6 +1046,78 @@
 
         </main>
     </div>
+
+    <!-- Tool Approval Dialog -->
+    <section
+        class="approval-overlay"
+        id="approval-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="approval-title"
+        aria-describedby="approval-description"
+        aria-hidden="true"
+        hidden
+    >
+        <div class="approval-dialog">
+            <div class="approval-header">
+                <span class="approval-eyebrow">SECURITY / ACTION REQUIRED</span>
+                <span class="approval-status" id="approval-status">
+                    PENDING
+                </span>
+            </div>
+
+            <div class="approval-content">
+                <div class="approval-icon" aria-hidden="true">!</div>
+
+                <h2 id="approval-title">ACTION APPROVAL<span>.</span></h2>
+
+                <p id="approval-description">
+                    S7VEN is requesting permission to execute this action.
+                    Review the details before continuing.
+                </p>
+
+                <div class="approval-tool">
+                    <span class="approval-field-label">REQUESTED TOOL</span>
+                    <strong id="approval-tool-name">Unknown tool</strong>
+                </div>
+
+                <div class="approval-arguments">
+                    <span class="approval-field-label">ACTION PARAMETERS</span>
+                    <pre id="approval-arguments-content">No parameters provided.</pre>
+                </div>
+
+                <p
+                    class="approval-error"
+                    id="approval-error"
+                    role="alert"
+                    hidden
+                ></p>
+            </div>
+
+            <div class="approval-actions">
+                <button
+                    type="button"
+                    class="approval-reject"
+                    id="approval-reject"
+                >
+                    REJECT
+                </button>
+
+                <button
+                    type="button"
+                    class="approval-approve"
+                    id="approval-approve"
+                >
+                    APPROVE ACTION
+                </button>
+            </div>
+
+            <div class="approval-footer">
+                <span> S7VEN SAFETY CONTROL </span>
+                <span>USER AUTHORIZATION REQUIRED</span>
+            </div>
+        </div>
+    </section>
 
     <script src="assets/js/app.js"></script>
 

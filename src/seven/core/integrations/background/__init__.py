@@ -29,11 +29,18 @@ from seven.core.integrations.background.progress import (
     BackgroundTaskProgressTracker,
     TaskProgress,
 )
+from seven.core.integrations.background.protected_executor import (
+    ProtectedBackgroundTaskEngine,
+)
 from seven.core.integrations.background.queue import (
     BackgroundTaskQueue,
 )
 from seven.core.integrations.background.worker import (
     BackgroundWorkerPool,
+)
+
+from seven.core.integrations.background.lifecycle import (
+    BackgroundWorkerIntegrationService,
 )
 
 __all__ = [
@@ -54,5 +61,7 @@ __all__ = [
     "BackgroundTaskStatus",
     "BackgroundTaskStore",
     "BackgroundWorkerPool",
+    "ProtectedBackgroundTaskEngine",
     "TaskProgress",
+    "BackgroundWorkerIntegrationService",
 ]

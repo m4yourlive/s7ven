@@ -10,6 +10,7 @@ from seven.core.agents.safety import (
     ToolPermissionSet,
 )
 from seven.core.agents.safety_policy import SafetyPolicyEngine
+from seven.core.agents.tool_authorizer import ToolAuthorizer
 from seven.core.agents.tools.interfaces.tool import Tool
 from seven.core.agents.tools.models import (
     ToolCall,
@@ -85,7 +86,7 @@ def create_workflow(action="read_text_file"):
 
 def create_integration(
     permission=PermissionLevel.ALLOWED,
-    allowed_actions=None,
+    allowed_actions={"read_text_file"},
 ):
     registry = ToolRegistry()
     registry.register(FakeTool())
@@ -103,11 +104,12 @@ def create_integration(
             )
         )
     )
+    tool_authorizer = ToolAuthorizer(safety_policy)
 
     action_handler = WorkflowAgentActionHandler(
         tool_engine=tool_engine,
         tool_registry=registry,
-        safety_policy=safety_policy,
+        tool_authorizer=tool_authorizer,
         confirmation_manager=confirmation_manager,
     )
 

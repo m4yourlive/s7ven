@@ -6,9 +6,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from enum import Enum
+from math import isfinite
 from typing import Any
+from uuid import UUID
 
+from seven.core.agents.confirmation_manager import ConfirmationManager
 from seven.core.conversations.context_injector import ContextInjector
 from seven.core.conversations.conversation_service import ConversationService
 from seven.core.conversations.memory_consolidator import MemoryConsolidator
@@ -40,6 +45,10 @@ class FrontendBridge:
         database_session_manager_provider: (
             Callable[[], DatabaseSessionManager] | None
         ) = None,
+        confirmation_manager_provider: (
+            Callable[[], ConfirmationManager] | None
+        ) = None,
+        async_runner_provider: Callable[[], Any] | None = None,
     ) -> None:
         self._voice_assistant_provider = voice_assistant_provider
         self._voice_config_provider = voice_config_provider
@@ -47,9 +56,38 @@ class FrontendBridge:
         self._database_session_manager_provider = (
             database_session_manager_provider
         )
+        self._confirmation_manager_provider = (
+            confirmation_manager_provider
+        )
+        self._async_runner_provider = async_runner_provider
 
         self._audio_decoder = AudioDecoder()
         self._audio_validator = AudioValidator()
+
+    # ------------------------------------------------------------------
+    # Async execution
+    # ------------------------------------------------------------------
+
+    def _run_async(self, coroutine: Any) -> Any:
+        """Execute asynchronous work on the shared application event loop."""
+        if self._async_runner_provider is None:
+            return asyncio.run(coroutine)
+
+        try:
+            runner = self._async_runner_provider()
+
+            if runner is None:
+                return asyncio.run(coroutine)
+
+            return runner.run(coroutine)
+
+        except Exception:
+            close = getattr(coroutine, "close", None)
+
+            if callable(close):
+                close()
+
+            raise
 
     # ------------------------------------------------------------------
     # Application
@@ -70,6 +108,512 @@ class FrontendBridge:
             "message": "Python bridge is connected.",
         }
 
+    # ------------------------------------------------------------------
+    # Confirmation workflow
+    # ------------------------------------------------------------------
+
+    def list_pending_confirmations(self) -> dict[str, Any]:
+        """Return pending tool confirmations in a frontend-safe format."""
+        if self._confirmation_manager_provider is None:
+            return {
+                "success": False,
+                "error": "Confirmation manager is not configured.",
+                "confirmations": [],
+            }
+
+        try:
+            manager = self._confirmation_manager_provider()
+            requests = manager.list_pending()
+
+            confirmations = [
+                {
+                    "request_id": str(request.request_id),
+                    "tool_name": request.tool_name,
+                    "arguments": self._serialize_confirmation_value(
+                        request.arguments
+                    ),
+                    "created_at": request.created_at.isoformat(),
+                    "expires_at": request.expires_at.isoformat(),
+                    "status": request.status.value,
+                }
+                for request in requests
+            ]
+
+            return {
+                "success": True,
+                "confirmations": confirmations,
+            }
+
+        except Exception as exc:
+            logger.exception("Failed to list pending confirmations.")
+            return {
+                "success": False,
+                "error": str(exc),
+                "confirmations": [],
+            }
+
+    def resolve_confirmation(
+        self,
+        request_id: str,
+        approved: bool,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Resolve a pending confirmation from the frontend."""
+        if self._confirmation_manager_provider is None:
+            return {
+                "success": False,
+                "error": "Confirmation manager is not configured.",
+            }
+
+        if not isinstance(request_id, str):
+            return {
+                "success": False,
+                "error": "Confirmation request ID must be a string.",
+            }
+
+        try:
+            parsed_request_id = UUID(request_id)
+        except (ValueError, TypeError, AttributeError):
+            return {
+                "success": False,
+                "error": "Confirmation request ID is invalid.",
+            }
+
+        if not isinstance(approved, bool):
+            return {
+                "success": False,
+                "error": "Approval decision must be a boolean.",
+            }
+
+        if reason is not None and not isinstance(reason, str):
+            return {
+                "success": False,
+                "error": "Confirmation reason must be a string.",
+            }
+
+        normalized_reason = reason.strip() if reason else None
+
+        if normalized_reason and len(normalized_reason) > 500:
+            return {
+                "success": False,
+                "error": "Confirmation reason cannot exceed 500 characters.",
+            }
+
+        try:
+            manager = self._confirmation_manager_provider()
+            decision = manager.resolve(
+                request_id=parsed_request_id,
+                approved=approved,
+                decided_by="user",
+                reason=normalized_reason,
+            )
+
+            return {
+                "success": True,
+                "request_id": str(decision.request_id),
+                "status": decision.status.value,
+                "approved": decision.approved,
+            }
+
+        except Exception as exc:
+            logger.exception(
+                "Failed to resolve confirmation request %s.",
+                request_id,
+            )
+            return {
+                "success": False,
+                "error": str(exc),
+            }
+
+    @classmethod
+    def _serialize_confirmation_value(
+        cls,
+        value: Any,
+        *,
+        depth: int = 0,
+    ) -> Any:
+        """Convert confirmation arguments into bounded JSON-safe values."""
+        if depth >= 5:
+            return "<maximum nesting depth reached>"
+
+        if value is None or isinstance(value, (bool, int, str)):
+            if isinstance(value, str) and len(value) > 2000:
+                return value[:2000] + "...<truncated>"
+            return value
+
+        if isinstance(value, float):
+            return value if isfinite(value) else str(value)
+
+        if isinstance(value, UUID):
+            return str(value)
+
+        if isinstance(value, datetime):
+            return value.isoformat()
+
+        if isinstance(value, Enum):
+            return cls._serialize_confirmation_value(
+                value.value,
+                depth=depth + 1,
+            )
+
+        if isinstance(value, bytes):
+            return f"<binary data: {len(value)} bytes>"
+
+        if isinstance(value, Mapping):
+            result: dict[str, Any] = {}
+
+            for index, (key, item) in enumerate(value.items()):
+                if index >= 50:
+                    result["<truncated>"] = "Additional entries omitted."
+                    break
+
+                result[str(key)[:200]] = (
+                    cls._serialize_confirmation_value(
+                        item,
+                        depth=depth + 1,
+                    )
+                )
+
+            return result
+
+        if isinstance(value, (list, tuple, set, frozenset)):
+            items = list(value)
+            result = [
+                cls._serialize_confirmation_value(
+                    item,
+                    depth=depth + 1,
+                )
+                for item in items[:50]
+            ]
+
+            if len(items) > 50:
+                result.append("<additional items omitted>")
+
+            return result
+
+        return f"<unsupported value: {type(value).__name__}>"
+
+    # ------------------------------------------------------------------
+    # Conversation management
+    # ------------------------------------------------------------------
+
+    def _get_database_session_manager(self) -> Any:
+        """Return the configured database session manager."""
+        if self._database_session_manager_provider is None:
+            raise RuntimeError("Database session manager is not configured.")
+
+        return self._database_session_manager_provider()
+
+    async def _initialize_database(self, session_manager: Any) -> None:
+        """Initialize the database when required."""
+        is_initialized = getattr(session_manager, "is_initialized", None)
+
+        if is_initialized is False:
+            await session_manager.initialize()
+
+    @staticmethod
+    def _serialize_conversation(conversation: Any) -> dict[str, Any]:
+        """Convert a conversation model into frontend-safe data."""
+        created_at = getattr(conversation, "created_at", None)
+        updated_at = getattr(conversation, "updated_at", None)
+
+        return {
+            "id": str(conversation.id),
+            "title": conversation.title,
+            "description": getattr(conversation, "description", None),
+            "created_at": (
+                created_at.isoformat()
+                if isinstance(created_at, datetime)
+                else None
+            ),
+            "updated_at": (
+                updated_at.isoformat()
+                if isinstance(updated_at, datetime)
+                else None
+            ),
+        }
+
+    @staticmethod
+    def _serialize_message(message: Any) -> dict[str, Any]:
+        """Convert a message model into frontend-safe data."""
+        created_at = getattr(message, "created_at", None)
+
+        return {
+            "id": str(message.id),
+            "role": message.role,
+            "content": message.content,
+            "created_at": (
+                created_at.isoformat()
+                if isinstance(created_at, datetime)
+                else None
+            ),
+        }
+
+    def list_conversations(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Return recent conversations."""
+        if (
+            not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or not 1 <= limit <= 100
+        ):
+            return {
+                "success": False,
+                "error": "Limit must be between 1 and 100.",
+                "conversations": [],
+            }
+
+        if (
+            not isinstance(offset, int)
+            or isinstance(offset, bool)
+            or offset < 0
+        ):
+            return {
+                "success": False,
+                "error": "Offset must be a non-negative integer.",
+                "conversations": [],
+            }
+
+        try:
+            return self._run_async(
+                self._list_conversations_async(limit, offset)
+            )
+        except Exception as exc:
+            logger.exception("Failed to list conversations.")
+            return {
+                "success": False,
+                "error": str(exc),
+                "conversations": [],
+            }
+
+    async def _list_conversations_async(
+        self,
+        limit: int,
+        offset: int,
+    ) -> dict[str, Any]:
+        """Retrieve and serialize recent conversations."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            service = ConversationService(session)
+            conversations = await service.get_recent(
+                limit=limit,
+                offset=offset,
+            )
+
+            return {
+                "success": True,
+                "conversations": [
+                    self._serialize_conversation(item)
+                    for item in conversations
+                ],
+            }
+
+    def get_conversation(
+        self,
+        conversation_id: str,
+        limit: int = 500,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Return a conversation and its persisted messages."""
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            return {
+                "success": False,
+                "error": "Conversation ID must be a non-empty string.",
+            }
+
+        if (
+            not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or not 1 <= limit <= 500
+        ):
+            return {
+                "success": False,
+                "error": "Message limit must be between 1 and 500.",
+            }
+
+        if (
+            not isinstance(offset, int)
+            or isinstance(offset, bool)
+            or offset < 0
+        ):
+            return {
+                "success": False,
+                "error": "Offset must be a non-negative integer.",
+            }
+
+        try:
+            return self._run_async(
+                self._get_conversation_async(
+                    conversation_id.strip(),
+                    limit,
+                    offset,
+                )
+            )
+        except Exception as exc:
+            logger.exception(
+                "Failed to retrieve conversation %s.",
+                conversation_id,
+            )
+            return {
+                "success": False,
+                "error": str(exc),
+            }
+
+    async def _get_conversation_async(
+        self,
+        conversation_id: str,
+        limit: int,
+        offset: int,
+    ) -> dict[str, Any]:
+        """Retrieve a conversation and its messages."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            conversation_service = ConversationService(session)
+            conversation = await conversation_service.get(conversation_id)
+
+            if conversation is None:
+                return {
+                    "success": False,
+                    "error": "Conversation was not found.",
+                }
+
+            message_service = MessageService(session)
+            messages = await message_service.get_messages(
+                conversation_id,
+                limit=limit,
+                offset=offset,
+            )
+
+            return {
+                "success": True,
+                "conversation": self._serialize_conversation(conversation),
+                "messages": [
+                    self._serialize_message(message)
+                    for message in messages
+                ],
+            }
+
+    def rename_conversation(
+        self,
+        conversation_id: str,
+        new_title: str,
+    ) -> dict[str, Any]:
+        """Rename an existing conversation."""
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            return {
+                "success": False,
+                "error": "Conversation ID must be a non-empty string.",
+            }
+
+        if not isinstance(new_title, str):
+            return {
+                "success": False,
+                "error": "Conversation title must be a string.",
+            }
+
+        if not new_title.strip():
+            return {
+                "success": False,
+                "error": "Conversation title cannot be empty.",
+            }
+
+        try:
+            return self._run_async(
+                self._rename_conversation_async(
+                    conversation_id.strip(),
+                    new_title,
+                )
+            )
+        except Exception as exc:
+            logger.exception("Failed to rename conversation.")
+            return {
+                "success": False,
+                "error": str(exc),
+            }
+
+    async def _rename_conversation_async(
+        self,
+        conversation_id: str,
+        new_title: str,
+    ) -> dict[str, Any]:
+        """Rename and serialize a conversation."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            service = ConversationService(session)
+            conversation = await service.rename(
+                conversation_id,
+                new_title,
+            )
+
+            if conversation is None:
+                return {
+                    "success": False,
+                    "error": "Conversation was not found.",
+                }
+
+            await session.commit()
+
+            return {
+                "success": True,
+                "conversation": self._serialize_conversation(conversation),
+            }
+
+    def delete_conversation(
+        self,
+        conversation_id: str,
+    ) -> dict[str, Any]:
+        """Delete an existing conversation."""
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            return {
+                "success": False,
+                "error": "Conversation ID must be a non-empty string.",
+            }
+
+        try:
+            return self._run_async(
+                self._delete_conversation_async(conversation_id.strip())
+            )
+        except Exception as exc:
+            logger.exception("Failed to delete conversation.")
+            return {
+                "success": False,
+                "error": str(exc),
+            }
+
+    async def _delete_conversation_async(
+        self,
+        conversation_id: str,
+    ) -> dict[str, Any]:
+        """Delete a conversation and commit the change."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            service = ConversationService(session)
+            deleted = await service.delete(conversation_id)
+
+            if not deleted:
+                return {
+                    "success": False,
+                    "error": "Conversation was not found.",
+                }
+
+            await session.commit()
+
+            return {
+                "success": True,
+                "conversation_id": conversation_id,
+            }
+        
     # ------------------------------------------------------------------
     # AI conversation
     # ------------------------------------------------------------------
@@ -108,7 +652,7 @@ class FrontendBridge:
             }
 
         try:
-            return asyncio.run(
+            return self._run_async(
                 self._send_message_async(
                     message=normalized_message,
                     conversation_id=conversation_id,
@@ -135,6 +679,11 @@ class FrontendBridge:
         pipeline = self._ai_pipeline_provider()
         session_manager = self._database_session_manager_provider()
 
+        is_initialized = getattr(session_manager, "is_initialized", None)
+
+        if is_initialized is False:
+            await session_manager.initialize()
+
         async with session_manager.session() as session:
             try:
                 conversation_service = ConversationService(session)
@@ -157,7 +706,6 @@ class FrontendBridge:
                 memory_retriever = MemoryRetriever(memory_service)
                 context_injector = ContextInjector(memory_retriever)
 
-                # Retrieve and update the structured user profile.
                 user_profile = None
 
                 try:
@@ -176,7 +724,6 @@ class FrontendBridge:
                         "Automatic user profile extraction failed."
                     )
 
-                # Generate the AI response with the latest user profile.
                 response = await pipeline.generate(
                     message,
                     message_service=message_service,
@@ -185,7 +732,6 @@ class FrontendBridge:
                     user_profile=user_profile,
                 )
 
-                # Consolidate memories without affecting the AI response.
                 try:
                     async with session.begin_nested():
                         memory_consolidator = MemoryConsolidator(
@@ -339,7 +885,7 @@ class FrontendBridge:
     ) -> dict[str, Any]:
         """Process audio through the synchronous JavaScript bridge."""
         try:
-            return asyncio.run(
+            return self._run_async(
                 self._process_audio_async(
                     payload=payload,
                     audio_format=audio_format,

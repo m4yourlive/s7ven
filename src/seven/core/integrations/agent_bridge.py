@@ -9,8 +9,11 @@ from uuid import UUID
 from seven.core.agents.confirmation_manager import ConfirmationManager
 from seven.core.agents.interfaces.executor import Executor
 from seven.core.agents.models import AgentStep, AgentTask
-from seven.core.agents.safety import SafetyDecision
 from seven.core.agents.safety_policy import SafetyPolicyEngine
+from seven.core.agents.tool_authorizer import (
+    ToolAuthorizationDeniedError,
+    ToolAuthorizer,
+)
 from seven.core.agents.tools.context import ToolExecutionContext
 from seven.core.agents.tools.models import ToolCall, ToolResult
 from seven.core.agents.tools.registry import ToolRegistry
@@ -34,16 +37,18 @@ class ToolEngine(Protocol):
 
 
 class IntegrationToolExecutor(Executor):
-    """Execute integration tools with safety and confirmation enforcement."""
+    """Execute integration tools with centralized authorization."""
 
     def __init__(
         self,
         tool_engine: ToolEngine,
         call_builder: ToolCallBuilder,
         tool_registry: ToolRegistry,
-        safety_policy: SafetyPolicyEngine,
-        confirmation_manager: ConfirmationManager,
+        safety_policy: SafetyPolicyEngine | None = None,
+        confirmation_manager: ConfirmationManager | None = None,
         confirmation_timeout_seconds: float = 60.0,
+        *,
+        tool_authorizer: ToolAuthorizer | None = None,
     ) -> None:
         if not callable(getattr(tool_engine, "execute", None)):
             raise TypeError("tool_engine must provide an execute method.")
@@ -54,10 +59,34 @@ class IntegrationToolExecutor(Executor):
         if not isinstance(tool_registry, ToolRegistry):
             raise TypeError("tool_registry must be a ToolRegistry instance.")
 
-        if not isinstance(safety_policy, SafetyPolicyEngine):
+        if safety_policy is not None and not isinstance(
+            safety_policy,
+            SafetyPolicyEngine,
+        ):
             raise TypeError(
-                "safety_policy must be a SafetyPolicyEngine instance."
+                "safety_policy must be a SafetyPolicyEngine instance or None."
             )
+
+        if tool_authorizer is not None and not isinstance(
+            tool_authorizer,
+            ToolAuthorizer,
+        ):
+            raise TypeError(
+                "tool_authorizer must be a ToolAuthorizer instance or None."
+            )
+
+        if safety_policy is not None and tool_authorizer is not None:
+            raise ValueError(
+                "Provide either safety_policy or tool_authorizer, not both."
+            )
+
+        if tool_authorizer is None:
+            if safety_policy is None:
+                raise ValueError(
+                    "A safety_policy or tool_authorizer must be provided."
+                )
+
+            tool_authorizer = ToolAuthorizer(safety_policy)
 
         if not isinstance(confirmation_manager, ConfirmationManager):
             raise TypeError(
@@ -87,9 +116,14 @@ class IntegrationToolExecutor(Executor):
         self._tool_engine = tool_engine
         self._call_builder = call_builder
         self._tool_registry = tool_registry
-        self._safety_policy = safety_policy
+        self._tool_authorizer = tool_authorizer
         self._confirmation_manager = confirmation_manager
         self._confirmation_timeout_seconds = timeout
+
+    @property
+    def tool_authorizer(self) -> ToolAuthorizer:
+        """Return the configured tool authorizer."""
+        return self._tool_authorizer
 
     async def execute(
         self,
@@ -123,15 +157,15 @@ class IntegrationToolExecutor(Executor):
 
         definition = self._tool_registry.get_definition(call.tool_name)
 
-        policy_result = self._safety_policy.evaluate(
-            definition,
-            execution_context,
-        )
+        try:
+            policy_result = self._tool_authorizer.authorize(
+                definition,
+                execution_context,
+            )
+        except ToolAuthorizationDeniedError as exc:
+            raise PermissionError(exc.result.reason) from exc
 
-        if policy_result.decision is SafetyDecision.DENY:
-            raise PermissionError(policy_result.reason)
-
-        if policy_result.decision is SafetyDecision.REQUIRE_APPROVAL:
+        if policy_result.decision.value == "require_approval":
             await self._request_approval(
                 call,
                 task.task_id,

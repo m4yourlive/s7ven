@@ -574,3 +574,52 @@ class TestConfirmationManager:
 
         assert decision.status is ConfirmationStatus.REJECTED
         assert result == decision
+
+    @pytest.mark.asyncio
+    async def test_approved_request_expires_before_consumption(self) -> None:
+        manager = ConfirmationManager()
+        call = make_tool_call()
+
+        request = manager.create_request(
+            call,
+            timeout_seconds=0.02,
+        )
+
+        manager.resolve(request.request_id, approved=True)
+
+        await asyncio.sleep(0.04)
+
+        assert manager.consume_approval(request.request_id, call) is False
+        assert manager.get_request(
+            request.request_id
+        ).status is ConfirmationStatus.EXPIRED
+
+    @pytest.mark.asyncio
+    async def test_expired_approved_request_is_pruned_from_history(
+        self,
+    ) -> None:
+        manager = ConfirmationManager(
+            max_history=2,
+            max_pending_requests=2,
+        )
+
+        first = manager.create_request(
+            make_tool_call(),
+            timeout_seconds=0.02,
+        )
+        manager.resolve(first.request_id, approved=True)
+
+        await asyncio.sleep(0.04)
+
+        second = manager.create_request(make_tool_call())
+        third = manager.create_request(make_tool_call())
+
+        with pytest.raises(KeyError):
+            manager.get_request(first.request_id)
+
+        assert manager.get_request(second.request_id).status is (
+            ConfirmationStatus.PENDING
+        )
+        assert manager.get_request(third.request_id).status is (
+            ConfirmationStatus.PENDING
+        )

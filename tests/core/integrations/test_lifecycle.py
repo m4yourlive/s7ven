@@ -59,7 +59,6 @@ def test_manager_accepts_integration_services() -> None:
 
 def test_services_start_in_registration_order() -> None:
     events: list[str] = []
-
     services = [
         FakeService("filesystem", events),
         FakeService("processes", events),
@@ -90,7 +89,6 @@ def test_start_is_idempotent() -> None:
 
 def test_services_stop_in_reverse_order() -> None:
     events: list[str] = []
-
     services = [
         FakeService("filesystem", events),
         FakeService("processes", events),
@@ -123,7 +121,6 @@ def test_stop_is_idempotent() -> None:
 
 def test_start_failure_rolls_back_started_services() -> None:
     events: list[str] = []
-
     services = [
         FakeService("filesystem", events),
         FakeService("processes", events, fail_start=True),
@@ -142,6 +139,40 @@ def test_start_failure_rolls_back_started_services() -> None:
         "stop:filesystem",
     ]
     assert manager.is_running is False
+
+
+def test_start_failure_preserves_services_when_rollback_fails() -> None:
+    events: list[str] = []
+    filesystem = FakeService(
+        "filesystem",
+        events,
+        fail_stop=True,
+    )
+    processes = FakeService(
+        "processes",
+        events,
+        fail_start=True,
+    )
+
+    manager = IntegrationServiceManager([filesystem, processes])
+
+    with pytest.raises(ExceptionGroup):
+        manager.start()
+
+    assert events == [
+        "start:filesystem",
+        "start:processes",
+        "stop:processes",
+        "stop:filesystem",
+    ]
+    assert manager.is_running is True
+    assert manager.active_services == (filesystem,)
+
+    filesystem.fail_stop = False
+
+    assert manager.stop() is True
+    assert manager.is_running is False
+    assert manager.active_services == ()
 
 
 def test_failed_shutdown_keeps_service_available_for_retry() -> None:

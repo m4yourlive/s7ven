@@ -261,3 +261,83 @@ def test_shutdown_container_continues_after_cleanup_failure() -> None:
     engine.close.assert_awaited_once()
     database_manager.dispose.assert_awaited_once()
     runtime_manager.stop.assert_called_once()
+
+def test_shutdown_stops_runtime_before_closing_resources() -> None:
+    from unittest.mock import AsyncMock, MagicMock, call
+
+    from dependency_injector import providers
+
+    from seven.core.di.container import shutdown_container
+
+    events = []
+
+    runtime_manager = MagicMock()
+    runtime_manager.stop.side_effect = lambda: events.append("runtime")
+
+    voice_pipeline = MagicMock()
+    voice_pipeline.close = AsyncMock(
+        side_effect=lambda: events.append("voice")
+    )
+
+    engine = MagicMock()
+    engine.close = AsyncMock(
+        side_effect=lambda: events.append("ai")
+    )
+
+    database_manager = MagicMock()
+    database_manager.dispose = AsyncMock(
+        side_effect=lambda: events.append("database")
+    )
+
+    container = MagicMock()
+    container.runtime_manager.return_value = runtime_manager
+    container.voice_pipeline = providers.Object(voice_pipeline)
+    container.ai_engine = providers.Object(engine)
+    container.database_session_manager = providers.Object(
+        database_manager
+    )
+
+    shutdown_container(container)
+
+    assert events == ["runtime", "voice", "ai", "database"]
+
+
+def test_runtime_shutdown_failure_preserves_resources() -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    import pytest
+    from dependency_injector import providers
+
+    from seven.core.di.container import shutdown_container
+
+    runtime_manager = MagicMock()
+    runtime_manager.stop.side_effect = RuntimeError(
+        "Runtime shutdown failed"
+    )
+
+    voice_pipeline = MagicMock()
+    voice_pipeline.close = AsyncMock()
+
+    engine = MagicMock()
+    engine.close = AsyncMock()
+
+    database_manager = MagicMock()
+    database_manager.dispose = AsyncMock()
+
+    container = MagicMock()
+    container.runtime_manager.return_value = runtime_manager
+    container.voice_pipeline = providers.Object(voice_pipeline)
+    container.ai_engine = providers.Object(engine)
+    container.database_session_manager = providers.Object(
+        database_manager
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Runtime shutdown failed",
+    ):
+        shutdown_container(container)
+
+    voice_pipeline.close.assert_not_awaited()
+    engine.close.assert_not_awaited()
+    database_manager.dispose.assert_not_awaited()

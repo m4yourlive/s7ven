@@ -6,8 +6,7 @@ from uuid import UUID
 
 from seven.core.agents.confirmation_manager import ConfirmationManager
 from seven.core.agents.models import AgentStep, AgentTask
-from seven.core.agents.safety_policy import SafetyPolicyEngine
-from seven.core.agents.tools.context import ToolExecutionContext
+from seven.core.agents.tool_authorizer import ToolAuthorizer
 from seven.core.agents.tools.models import ToolCall
 from seven.core.agents.tools.registry import ToolRegistry
 from seven.core.integrations.agent_bridge import IntegrationToolExecutor
@@ -20,16 +19,16 @@ class WorkflowAgentActionHandler:
         self,
         tool_engine: Any,
         tool_registry: ToolRegistry,
-        safety_policy: SafetyPolicyEngine,
+        tool_authorizer: ToolAuthorizer,
         confirmation_manager: ConfirmationManager,
         confirmation_timeout_seconds: float = 60.0,
     ) -> None:
         if not isinstance(tool_registry, ToolRegistry):
             raise TypeError("tool_registry must be a ToolRegistry instance.")
 
-        if not isinstance(safety_policy, SafetyPolicyEngine):
+        if not isinstance(tool_authorizer, ToolAuthorizer):
             raise TypeError(
-                "safety_policy must be a SafetyPolicyEngine instance."
+                "tool_authorizer must be a ToolAuthorizer instance."
             )
 
         if not isinstance(confirmation_manager, ConfirmationManager):
@@ -41,7 +40,7 @@ class WorkflowAgentActionHandler:
             tool_engine=tool_engine,
             call_builder=self._build_call,
             tool_registry=tool_registry,
-            safety_policy=safety_policy,
+            tool_authorizer=tool_authorizer,
             confirmation_manager=confirmation_manager,
             confirmation_timeout_seconds=confirmation_timeout_seconds,
         )
