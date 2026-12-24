@@ -138,7 +138,8 @@ class AsyncLoopRunner:
                 self._loop = loop
                 self._thread_id = threading.get_ident()
 
-            self._ready.set()
+            # The callback executes only after run_forever starts.
+            loop.call_soon(self._ready.set)
             loop.run_forever()
 
         except BaseException as error:

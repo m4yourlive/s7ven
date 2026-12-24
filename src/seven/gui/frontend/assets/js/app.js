@@ -96,6 +96,8 @@ let homeConversationId = null;
 let activeConversationId = null;
 let activeConversationTitleValue = "New Conversation";
 let conversations = [];
+let conversationLoadRequestId = 0;
+let conversationSearchTimeout = null;
 let isConversationLoading = false;
 let isHistoryProcessing = false;
 
@@ -215,6 +217,9 @@ function setActiveNavigation(target) {
         loadConversations();
     }
 
+    if (target === "memory" && bridgeReady) {
+        loadMemories();
+    }
     return true;
 }
 
@@ -299,8 +304,9 @@ function initializeSettingsNavigation() {
     }
 }
 
+
 /* =========================================
-   MEMORY SEARCH & CATEGORY FILTERING
+   MEMORY MANAGEMENT
 ========================================= */
 
 const memoryList = document.getElementById("memory-list");
@@ -314,13 +320,27 @@ const memoryCount = document.querySelector("[data-memory-count]");
 const memoryTotalStat = document.querySelector(
     '[data-memory-stat="total"]'
 );
+const memoryCategoriesStat = document.querySelector(
+    '[data-memory-stat="categories"]'
+);
+const memoryStorageStat = document.querySelector(
+    '[data-memory-stat="storage"]'
+);
+
 const memoryEmptyState = document.getElementById("memory-empty-state");
+const memoryDetailPanel = document.querySelector(
+    ".memory-detail-panel"
+);
 
-const memoryEmptyTitle = memoryEmptyState?.querySelector("h3");
-const memoryEmptyDescription = memoryEmptyState?.querySelector("p");
+const MEMORY_LIMIT = 100;
 
+let memories = [];
+let selectedMemoryId = null;
 let activeMemoryCategory = "all";
 let memorySearchQuery = "";
+let memoryLoadRequestId = 0;
+let isMemoryLoading = false;
+let deletingMemoryIds = new Set();
 
 const DEFAULT_MEMORY_EMPTY_STATE = {
     title: "NO MEMORIES FOUND",
@@ -334,14 +354,38 @@ const FILTERED_MEMORY_EMPTY_STATE = {
         "Try another search term or select a different category.",
 };
 
-function getMemoryCards() {
-    if (!memoryList) {
-        return [];
+function normalizeMemoryCategory(category) {
+    const value = String(category || "uncategorized")
+        .trim()
+        .toLowerCase();
+
+    const aliases = {
+        preference: "preferences",
+        preferences: "preferences",
+        project: "projects",
+        projects: "projects",
+        personal: "personal",
+        knowledge: "knowledge",
+    };
+
+    return aliases[value] || value;
+}
+
+function formatMemoryDate(value) {
+    if (!value) {
+        return "Unknown date";
     }
 
-    return Array.from(
-        memoryList.querySelectorAll(".memory-card")
-    );
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) {
+        return "Unknown date";
+    }
+
+    return new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+    }).format(date);
 }
 
 function updateMemoryCategoryNavigation() {
@@ -353,6 +397,43 @@ function updateMemoryCategoryNavigation() {
         button.classList.toggle("active", isActive);
         button.setAttribute("aria-pressed", String(isActive));
     });
+}
+
+function updateMemoryCounters(total, visible) {
+    if (memoryTotalStat) {
+        memoryTotalStat.textContent = String(total);
+    }
+
+    if (memoryCount) {
+        memoryCount.textContent = (
+            `${visible} ${visible === 1 ? "RECORD" : "RECORDS"}`
+        );
+    }
+
+    if (memoryCategoriesStat) {
+        const categories = new Set(
+            memories.map((memory) =>
+                normalizeMemoryCategory(memory.category)
+            )
+        );
+
+        memoryCategoriesStat.textContent = String(categories.size);
+    }
+
+    if (memoryStorageStat) {
+        const totalBytes = memories.reduce(
+            (sum, memory) => (
+                sum + new Blob([
+                    String(memory.content || "")
+                ]).size
+            ),
+            0
+        );
+
+        memoryStorageStat.textContent = totalBytes < 1024
+            ? `${totalBytes} B`
+            : `${(totalBytes / 1024).toFixed(2)} KB`;
+    }
 }
 
 function updateMemoryEmptyState(total, visible) {
@@ -368,31 +449,215 @@ function updateMemoryEmptyState(total, visible) {
     );
 
     if (!memoryEmptyState.hidden) {
-        const emptyContent = hasNoRecords
+        const content = hasNoRecords
             ? DEFAULT_MEMORY_EMPTY_STATE
             : FILTERED_MEMORY_EMPTY_STATE;
 
-        setElementText(memoryEmptyTitle, emptyContent.title);
         setElementText(
-            memoryEmptyDescription,
-            emptyContent.description
+            memoryEmptyState.querySelector("h3"),
+            content.title
+        );
+
+        setElementText(
+            memoryEmptyState.querySelector("p"),
+            content.description
         );
     }
 }
 
-function updateMemoryCounters(total, visible) {
-    setElementText(memoryTotalStat, total);
-
-    if (memoryCount) {
-        memoryCount.textContent = (
-            `${visible} ${visible === 1 ? "RECORD" : "RECORDS"}`
-        );
+function renderMemoryDetail(memory) {
+    if (!memoryDetailPanel) {
+        return;
     }
+
+    const detailBody = memoryDetailPanel.querySelector(
+        ".memory-detail-empty"
+    );
+
+    const detailFooter = memoryDetailPanel.querySelector(
+        ".memory-detail-footer"
+    );
+
+    if (!detailBody) {
+        return;
+    }
+
+    detailBody.replaceChildren();
+
+    if (!memory) {
+        const title = document.createElement("h3");
+        const description = document.createElement("p");
+
+        title.textContent = "NO MEMORY SELECTED";
+        description.textContent =
+            "Select a memory record to inspect its content and metadata.";
+
+        const icon = document.createElement("div");
+        icon.className = "memory-detail-icon";
+        icon.textContent = "7";
+
+        detailBody.append(icon, title, description);
+
+        if (detailFooter) {
+            const footerStatus = detailFooter.lastElementChild;
+            setElementText(footerStatus, "AWAITING SELECTION");
+        }
+
+        return;
+    }
+
+    const title = document.createElement("h3");
+    title.textContent = "MEMORY CONTENT";
+
+    const content = document.createElement("p");
+    content.className = "memory-detail-content";
+    content.textContent = String(memory.content || "");
+
+    const metadata = document.createElement("div");
+    metadata.className = "memory-detail-metadata";
+
+    const fields = [
+        ["CATEGORY", normalizeMemoryCategory(memory.category)],
+        ["IMPORTANCE", String(memory.importance ?? "N/A")],
+        ["CREATED", formatMemoryDate(memory.created_at)],
+        ["UPDATED", formatMemoryDate(memory.updated_at)],
+        ["RECORD ID", String(memory.id)],
+    ];
+
+    fields.forEach(([label, value]) => {
+        const item = document.createElement("div");
+        const itemLabel = document.createElement("span");
+        const itemValue = document.createElement("strong");
+
+        item.className = "memory-detail-field";
+        itemLabel.textContent = label;
+        itemValue.textContent = value;
+
+        item.append(itemLabel, itemValue);
+        metadata.appendChild(item);
+    });
+
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.className = "memory-delete-button";
+    deleteButton.textContent = "DELETE MEMORY";
+
+    deleteButton.addEventListener("click", () => {
+        deleteMemory(memory.id);
+    });
+
+    detailBody.append(
+        title,
+        content,
+        metadata,
+        deleteButton
+    );
+
+    if (detailFooter) {
+        const footerStatus = detailFooter.lastElementChild;
+        setElementText(footerStatus, "RECORD SELECTED");
+    }
+}
+
+function selectMemory(memoryId) {
+    const memory = memories.find(
+        (item) => String(item.id) === String(memoryId)
+    );
+
+    if (!memory) {
+        selectedMemoryId = null;
+        renderMemoryDetail(null);
+        return;
+    }
+
+    selectedMemoryId = String(memory.id);
+
+    renderMemoryDetail(memory);
+
+    memoryList?.querySelectorAll(".memory-card").forEach((card) => {
+        const isSelected = (
+            card.dataset.memoryId === selectedMemoryId
+        );
+
+        card.classList.toggle("active", isSelected);
+        card.setAttribute("aria-pressed", String(isSelected));
+    });
+}
+
+function createMemoryCard(memory) {
+    const card = document.createElement("article");
+    card.className = "memory-card";
+    card.dataset.memoryId = String(memory.id);
+    card.dataset.memoryCategory = normalizeMemoryCategory(
+        memory.category
+    );
+
+    card.setAttribute("role", "button");
+    card.setAttribute("tabindex", "0");
+    card.setAttribute("aria-pressed", "false");
+
+    const header = document.createElement("div");
+    header.className = "memory-card-header";
+
+    const category = document.createElement("span");
+    category.className = "memory-card-category";
+    category.textContent = normalizeMemoryCategory(
+        memory.category
+    ).toUpperCase();
+
+    const date = document.createElement("span");
+    date.className = "memory-card-date";
+    date.textContent = formatMemoryDate(memory.created_at);
+
+    header.append(category, date);
+
+    const content = document.createElement("p");
+    content.className = "memory-card-content";
+    content.textContent = String(memory.content || "");
+
+    const footer = document.createElement("div");
+    footer.className = "memory-card-footer";
+
+    const importance = document.createElement("span");
+    importance.className = "memory-card-importance";
+    importance.textContent = (
+        `IMPORTANCE: ${memory.importance ?? "N/A"}`
+    );
+
+    const action = document.createElement("span");
+    action.className = "memory-card-action";
+    action.textContent = "VIEW DETAILS →";
+
+    footer.append(importance, action);
+    card.append(header, content, footer);
+
+    card.addEventListener("click", () => {
+        selectMemory(memory.id);
+    });
+
+    card.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            selectMemory(memory.id);
+        }
+    });
+
+    return card;
+}
+
+
+function getMemoryCards() {
+    if (!memoryList) {
+        return [];
+    }
+
+    return Array.from(
+        memoryList.querySelectorAll(".memory-card")
+    );
 }
 
 function filterMemoryCards() {
     const cards = getMemoryCards();
-
     const normalizedQuery = memorySearchQuery
         .trim()
         .toLowerCase();
@@ -400,12 +665,13 @@ function filterMemoryCards() {
     let visibleCount = 0;
 
     cards.forEach((card) => {
-        const category = (
-            card.dataset.memoryCategory || ""
-        ).toLowerCase();
+        const category = normalizeMemoryCategory(
+            card.dataset.memoryCategory
+        );
 
-        const searchableContent = (
-            card.textContent || ""
+        const content = (
+            card.querySelector(".memory-card-content")
+                ?.textContent || ""
         ).toLowerCase();
 
         const matchesCategory = (
@@ -415,7 +681,8 @@ function filterMemoryCards() {
 
         const matchesSearch = (
             !normalizedQuery ||
-            searchableContent.includes(normalizedQuery)
+            content.includes(normalizedQuery) ||
+            category.includes(normalizedQuery)
         );
 
         const isVisible = matchesCategory && matchesSearch;
@@ -428,21 +695,175 @@ function filterMemoryCards() {
     });
 
     updateMemoryCategoryNavigation();
-    updateMemoryCounters(cards.length, visibleCount);
-    updateMemoryEmptyState(cards.length, visibleCount);
+    updateMemoryCounters(memories.length, visibleCount);
+    updateMemoryEmptyState(memories.length, visibleCount);
 
     return {
-        total: cards.length,
+        total: memories.length,
         visible: visibleCount,
     };
 }
 
-function initializeMemorySearch() {
-    if (!memorySearchInput) {
+function renderMemoryList() {
+    if (!memoryList) {
         return;
     }
 
-    memorySearchInput.addEventListener("input", () => {
+    memoryList.querySelectorAll(".memory-card").forEach((card) => {
+        card.remove();
+    });
+
+    memories.forEach((memory) => {
+        memoryList.appendChild(createMemoryCard(memory));
+    });
+
+    if (selectedMemoryId) {
+        selectMemory(selectedMemoryId);
+    } else {
+        renderMemoryDetail(null);
+    }
+
+    filterMemoryCards();
+}
+
+async function loadMemories() {
+    if (!bridgeReady || !memoryList) {
+        return false;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.list_memories !== "function") {
+        showError(new Error("Memory list API is unavailable."));
+        return false;
+    }
+
+    const requestId = ++memoryLoadRequestId;
+    isMemoryLoading = true;
+
+    updateSystemStatus("LOADING MEMORIES...");
+
+    try {
+        const result = await api.list_memories(
+            MEMORY_LIMIT,
+            0
+        );
+
+        if (requestId !== memoryLoadRequestId) {
+            return false;
+        }
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to load memories."
+            );
+        }
+
+        memories = Array.isArray(result.memories)
+            ? result.memories
+            : [];
+
+        if (
+            selectedMemoryId &&
+            !memories.some(
+                (memory) => String(memory.id) === selectedMemoryId
+            )
+        ) {
+            selectedMemoryId = null;
+        }
+
+        renderMemoryList();
+
+        return true;
+
+    } catch (error) {
+        if (requestId === memoryLoadRequestId) {
+            showError(error, "Unable to load memories.");
+
+            if (memoryEmptyState) {
+                memoryEmptyState.hidden = false;
+
+                setElementText(
+                    memoryEmptyState.querySelector("h3"),
+                    "MEMORY SERVICE UNAVAILABLE"
+                );
+
+                setElementText(
+                    memoryEmptyState.querySelector("p"),
+                    "Unable to retrieve stored memories. Please try again."
+                );
+            }
+        }
+
+        return false;
+
+    } finally {
+        if (requestId === memoryLoadRequestId) {
+            isMemoryLoading = false;
+            updateSystemStatus("SYSTEM READY");
+        }
+    }
+}
+
+async function deleteMemory(memoryId) {
+    if (!bridgeReady || !memoryId) {
+        return false;
+    }
+
+    const normalizedId = String(memoryId);
+
+    if (deletingMemoryIds.has(normalizedId)) {
+        return false;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.delete_memory !== "function") {
+        showError(new Error("Memory deletion API is unavailable."));
+        return false;
+    }
+
+    const confirmed = window.confirm(
+        "Delete this memory permanently? This action cannot be undone."
+    );
+
+    if (!confirmed) {
+        return false;
+    }
+
+    deletingMemoryIds.add(normalizedId);
+
+    try {
+        const result = await api.delete_memory(normalizedId);
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to delete memory."
+            );
+        }
+
+        if (String(selectedMemoryId) === normalizedId) {
+            selectedMemoryId = null;
+        }
+
+        await loadMemories();
+
+        return true;
+
+    } catch (error) {
+        window.alert(
+            showError(error, "Unable to delete memory.")
+        );
+
+        return false;
+
+    } finally {
+        deletingMemoryIds.delete(normalizedId);
+    }
+}
+
+function initializeMemorySearch() {
+    memorySearchInput?.addEventListener("input", () => {
         memorySearchQuery = memorySearchInput.value;
         filterMemoryCards();
     });
@@ -466,12 +887,16 @@ function initializeMemoryFilters() {
 function initializeMemoryInterface() {
     initializeMemorySearch();
     initializeMemoryFilters();
+    updateMemoryCategoryNavigation();
+    renderMemoryDetail(null);
     filterMemoryCards();
 }
+
 
 function refreshMemoryInterface() {
     return filterMemoryCards();
 }
+
 
 /* =========================================
    SYSTEM STATUS
@@ -788,25 +1213,7 @@ function renderConversationHistory(messages) {
 ========================================= */
 
 function getFilteredConversations() {
-    const query = (
-        conversationSearchInput?.value || ""
-    ).trim().toLowerCase();
-
-    if (!query) {
-        return conversations;
-    }
-
-    return conversations.filter((item) => {
-        const title = String(item.title || "").toLowerCase();
-        const description = String(
-            item.description || ""
-        ).toLowerCase();
-
-        return (
-            title.includes(query) ||
-            description.includes(query)
-        );
-    });
+    return conversations;
 }
 
 function renderConversationList() {
@@ -916,31 +1323,64 @@ function setConversationSelection(id) {
    CONVERSATIONS: LOAD AND OPEN
 ========================================= */
 
-async function loadConversations() {
+
+async function loadConversations(query = "") {
     if (!bridgeReady || !conversationList) {
         return false;
     }
 
     const api = getBridgeAPI();
+    const normalizedQuery = (
+        typeof query === "string" ? query.trim() : ""
+    );
 
-    if (!api || typeof api.list_conversations !== "function") {
-        console.error("Conversation list API is unavailable.");
+    const requestId = ++conversationLoadRequestId;
+
+    const method = normalizedQuery
+        ? api?.search_conversations
+        : api?.list_conversations;
+
+    if (typeof method !== "function") {
+        console.error(
+            normalizedQuery
+                ? "Conversation search API is unavailable."
+                : "Conversation list API is unavailable."
+        );
+
         setConversationEmptyState(
             "Conversation service is unavailable.",
             true
         );
+
         return false;
     }
 
     try {
-        const result = await api.list_conversations(
-            CONVERSATION_LIMIT,
-            0
-        );
+        const result = normalizedQuery
+            ? await method.call(
+                api,
+                normalizedQuery,
+                CONVERSATION_LIMIT,
+                0
+            )
+            : await method.call(
+                api,
+                CONVERSATION_LIMIT,
+                0
+            );
+
+        // Ignore outdated requests.
+        if (requestId !== conversationLoadRequestId) {
+            return false;
+        }
 
         if (!result?.success) {
             throw new Error(
-                result?.error || "Unable to load conversations."
+                result?.error || (
+                    normalizedQuery
+                        ? "Unable to search conversations."
+                        : "Unable to load conversations."
+                )
             );
         }
 
@@ -952,11 +1392,24 @@ async function loadConversations() {
 
         return true;
     } catch (error) {
-        showError(error, "Unable to load conversations.");
+        if (requestId !== conversationLoadRequestId) {
+            return false;
+        }
+
+        showError(
+            error,
+            normalizedQuery
+                ? "Unable to search conversations."
+                : "Unable to load conversations."
+        );
+
         setConversationEmptyState(
-            "Unable to load conversations. Please try again.",
+            normalizedQuery
+                ? "Unable to search conversations. Please try again."
+                : "Unable to load conversations. Please try again.",
             true
         );
+
         return false;
     }
 }
@@ -974,6 +1427,7 @@ async function openConversation(conversationId) {
 
     if (!api || typeof api.get_conversation !== "function") {
         console.error("Conversation detail API is unavailable.");
+        updateSystemStatus("CONVERSATION ERROR");
         return false;
     }
 
@@ -981,6 +1435,8 @@ async function openConversation(conversationId) {
     setHistoryComposerEnabled(false);
     updateHistoryComposer();
     updateSystemStatus("LOADING CONVERSATION...");
+
+    let succeeded = false;
 
     try {
         const result = await api.get_conversation(
@@ -996,6 +1452,7 @@ async function openConversation(conversationId) {
         }
 
         activeConversationId = String(result.conversation.id);
+
         updateConversationHeader(
             result.conversation.title,
             true
@@ -1004,23 +1461,23 @@ async function openConversation(conversationId) {
         renderConversationHistory(result.messages);
         setConversationSelection(activeConversationId);
 
-        setHistoryComposerEnabled(true);
-
         if (historyMessageInput) {
             historyMessageInput.focus();
         }
 
+        succeeded = true;
         return true;
+
     } catch (error) {
         showError(error, "Unable to open conversation.");
         updateSystemStatus("CONVERSATION ERROR");
         return false;
+
     } finally {
         isConversationLoading = false;
-        setHistoryComposerEnabled(true);
         updateHistoryComposer();
 
-        if (bridgeReady) {
+        if (succeeded) {
             updateSystemStatus("SYSTEM READY");
         }
     }
@@ -1064,7 +1521,12 @@ function startNewConversation() {
 ========================================= */
 
 async function renameActiveConversation() {
-    if (!activeConversationId || !bridgeReady) {
+    if (
+        !activeConversationId ||
+        !bridgeReady ||
+        isHistoryProcessing ||
+        isConversationLoading
+    ) {
         return;
     }
 
@@ -1112,7 +1574,9 @@ async function renameActiveConversation() {
             true
         );
 
-        await loadConversations();
+        await loadConversations(
+            conversationSearchInput?.value?.trim() || ""
+        );
         setConversationSelection(activeConversationId);
 
     } catch (error) {
@@ -1126,8 +1590,14 @@ async function renameActiveConversation() {
    CONVERSATIONS: DELETE
 ========================================= */
 
+
 async function deleteActiveConversation() {
-    if (!activeConversationId || !bridgeReady) {
+    if (
+        !activeConversationId ||
+        !bridgeReady ||
+        isHistoryProcessing ||
+        isConversationLoading
+    ) {
         return;
     }
 
@@ -1161,6 +1631,27 @@ async function deleteActiveConversation() {
 
         if (homeConversationId === deletedId) {
             homeConversationId = null;
+
+            if (conversation) {
+                conversation.replaceChildren();
+
+                const emptyState = document.createElement("div");
+                emptyState.className = "empty-state";
+
+                const title = document.createElement("h2");
+                title.textContent = "YOUR PRIVATE AI COMPANION";
+
+                const description = document.createElement("p");
+                description.textContent =
+                    "Start a conversation with S7VEN.";
+
+                emptyState.append(title, description);
+                conversation.appendChild(emptyState);
+
+                conversation.classList.remove(
+                    "conversation-has-messages"
+                );
+            }
         }
 
         activeConversationId = null;
@@ -1170,13 +1661,16 @@ async function deleteActiveConversation() {
 
         const empty = document.createElement("p");
         empty.className = "conversation-empty-history";
-        empty.textContent = (
-            "Select a conversation or start a new one."
-        );
+        empty.textContent =
+            "Select a conversation or start a new one.";
 
         conversationHistory?.appendChild(empty);
 
-        await loadConversations();
+        await loadConversations(
+            conversationSearchInput?.value?.trim() || ""
+        );
+
+        updateSystemStatus("SYSTEM READY");
 
     } catch (error) {
         window.alert(
@@ -1188,6 +1682,8 @@ async function deleteActiveConversation() {
 /* =========================================
    CONVERSATIONS: SEND MESSAGE
 ========================================= */
+
+
 
 async function handleHistoryMessageSubmit(event) {
     event.preventDefault();
@@ -1219,13 +1715,11 @@ async function handleHistoryMessageSubmit(event) {
     historyMessageInput.value = "";
     updateHistoryComposer();
 
-    const emptyHistory = conversationHistory?.querySelector(
+    conversationHistory?.querySelector(
         ".conversation-empty-history"
-    );
+    )?.remove();
 
-    emptyHistory?.remove();
-
-    appendHistoryMessage({
+    const userMessageElement = appendHistoryMessage({
         role: "user",
         content: message,
     });
@@ -1239,14 +1733,45 @@ async function handleHistoryMessageSubmit(event) {
             activeConversationId
         );
 
-        if (!result?.success) {
+        if (result?.conversation_id) {
+            activeConversationId = String(result.conversation_id);
+        }
+
+        if (result?.success && !activeConversationId) {
             throw new Error(
-                result?.error || "Message submission failed."
+                "The conversation ID was not returned by S7VEN Core."
             );
         }
 
-        if (result.conversation_id) {
-            activeConversationId = String(result.conversation_id);
+        if (!result?.success) {
+            if (result?.user_message_saved && activeConversationId) {
+                updateConversationHeader(
+                    activeConversationTitleValue === "New Conversation"
+                        ? message.slice(0, 80)
+                        : activeConversationTitleValue,
+                    true
+                );
+
+                appendHistoryMessage({
+                    role: "assistant",
+                    content:
+                        "Your message was saved, but S7VEN could not "
+                        + "generate a response. You can try again.",
+                });
+
+                await loadConversations();
+                setConversationSelection(activeConversationId);
+
+                showError(
+                    new Error(result.error || "AI generation failed.")
+                );
+
+                return;
+            }
+
+            throw new Error(
+                result?.error || "Message submission failed."
+            );
         }
 
         if (result.reply) {
@@ -1266,10 +1791,6 @@ async function handleHistoryMessageSubmit(event) {
 
             await loadConversations();
             setConversationSelection(activeConversationId);
-        } else {
-            console.warn(
-                "The message was processed without a conversation ID. Persistence could not be confirmed."
-            );
         }
 
         if (conversationHistory) {
@@ -1279,6 +1800,8 @@ async function handleHistoryMessageSubmit(event) {
         }
 
     } catch (error) {
+        userMessageElement?.remove();
+
         appendHistoryMessage({
             role: "assistant",
             content: "Unable to communicate with S7VEN Core.",
@@ -1305,7 +1828,22 @@ function initializeConversationInterface() {
 
     conversationSearchInput?.addEventListener(
         "input",
-        renderConversationList
+        () => {
+            const query = conversationSearchInput.value.trim();
+
+            // Invalidate any pending search request.
+            conversationLoadRequestId += 1;
+
+            // Cancel the previous debounce timer.
+            if (conversationSearchTimeout !== null) {
+                clearTimeout(conversationSearchTimeout);
+            }
+
+            conversationSearchTimeout = setTimeout(() => {
+                conversationSearchTimeout = null;
+                loadConversations(query);
+            }, 300);
+        }
     );
 
     conversationRenameButton?.addEventListener(
@@ -1403,6 +1941,14 @@ async function initializeBridge() {
                 )
             ) {
                 await loadConversations();
+            }
+
+            if (
+                document.querySelector(
+                    '[data-page="memory"]:not([hidden])'
+                )
+            ) {
+                await loadMemories();
             }
 
             console.info("S7VEN Python bridge connected.");
@@ -1993,6 +2539,7 @@ async function handleVoiceRecordingStop() {
    HOME MESSAGE SUBMISSION
 ========================================= */
 
+
 async function handleMessageSubmit(event) {
     event.preventDefault();
 
@@ -2038,14 +2585,29 @@ async function handleMessageSubmit(event) {
             homeConversationId
         );
 
+        // Preserve the ID even when generation fails.
+        if (result?.conversation_id) {
+            homeConversationId = String(result.conversation_id);
+        }
+
         if (!result?.success) {
+            if (result?.user_message_saved) {
+                appendMessage(
+                    "Your message was saved, but S7VEN could not "
+                    + "generate a response. You can try again.",
+                    "assistant"
+                );
+
+                showError(
+                    new Error(result.error || "AI generation failed.")
+                );
+
+                return;
+            }
+
             throw new Error(
                 result?.error || "Message submission failed."
             );
-        }
-
-        if (result.conversation_id) {
-            homeConversationId = String(result.conversation_id);
         }
 
         if (result.reply) {
@@ -2054,7 +2616,8 @@ async function handleMessageSubmit(event) {
 
         if (!homeConversationId) {
             console.warn(
-                "No conversation ID returned. Message persistence could not be confirmed."
+                "No conversation ID returned. "
+                + "Message persistence could not be confirmed."
             );
         }
 

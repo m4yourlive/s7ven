@@ -32,6 +32,9 @@ def main() -> int:
                 container.confirmation_manager()
             ),
             async_runner_provider=lambda: async_runner,
+            user_data_deletion_service_provider=(
+                container.user_data_deletion_service
+            ),
         )
 
         try:

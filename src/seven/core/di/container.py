@@ -99,6 +99,10 @@ from seven.core.integrations.workflows.validation import (
     DefaultWorkflowValidator,
 )
 
+from seven.core.conversations.user_data_deletion_service import (
+    UserDataDeletionService,
+)
+
 def create_logger_config(
     config_manager: ConfigurationManager,
 ) -> LoggerConfig:
@@ -367,6 +371,10 @@ class SevenContainer(containers.DeclarativeContainer):
         MemoryConsolidator,
         message_service=message_service,
         memory_service=memory_service,
+    )
+
+    user_data_deletion_service = providers.Factory(
+        UserDataDeletionService,
     )
 
     # AI Configuration

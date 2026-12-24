@@ -5,7 +5,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from seven.core.database.models import Conversation
+from seven.core.database.models import Conversation, Message
 from seven.core.database.repositories.base_repository import BaseRepository
 
 
@@ -79,7 +79,7 @@ class ConversationRepository(BaseRepository[Conversation]):
         limit: int = 20,
         offset: int = 0,
     ) -> list[Conversation]:
-        """Search conversations by title or description."""
+        """Search conversations by title, description, or message content."""
         if not isinstance(query, str) or not query.strip():
             raise ValueError("Search query cannot be empty.")
 
@@ -91,12 +91,22 @@ class ConversationRepository(BaseRepository[Conversation]):
 
         pattern = f"%{query.strip()}%"
 
+        matching_message = (
+            select(Message.id)
+            .where(
+                Message.conversation_id == Conversation.id,
+                Message.content.ilike(pattern),
+            )
+            .exists()
+        )
+
         statement = (
             select(Conversation)
             .where(
                 or_(
                     Conversation.title.ilike(pattern),
                     Conversation.description.ilike(pattern),
+                    matching_message,
                 )
             )
             .order_by(
