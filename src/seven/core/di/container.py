@@ -3,6 +3,7 @@
 
 import asyncio
 from pathlib import Path
+from typing import Any
 
 from dependency_injector import containers, providers
 
@@ -19,6 +20,13 @@ from seven.core.ai.providers.openai_compatible_provider import (
 from seven.core.ai.providers.openai_provider import OpenAIProvider
 from seven.core.ai.request_factory import GenerationRequestFactory
 from seven.core.ai.runtimes import LocalRuntimeFactory, OllamaRuntime
+
+from seven.core.agents.confirmation_manager import ConfirmationManager
+from seven.core.agents.reasoning_engine import ReasoningEngine
+from seven.core.agents.safety_policy import SafetyPolicyEngine
+from seven.core.agents.tool_authorizer import ToolAuthorizer
+from seven.core.agents.tools.engine import ToolExecutionEngine
+from seven.core.agents.tools.registry import ToolRegistry
 
 from seven.core.config import AppConfig, ConfigurationManager
 from seven.core.config.config_schema import AIConfig
@@ -55,6 +63,46 @@ from seven.core.ai.configuration_coordinator import (
 
 from seven.core.integrations.system import SystemInformationService
 
+from seven.core.integrations.background import (
+    BackgroundTaskQueue,
+    BackgroundWorkerPool,
+    ProtectedBackgroundTaskEngine,
+)
+
+from seven.core.integrations.background import (
+    BackgroundWorkerIntegrationService,
+)
+
+from seven.core.integrations.scheduler.engine import ScheduledTaskEngine
+from seven.core.integrations.scheduler.validation import (
+    DefaultScheduleValidator,
+)
+from seven.core.integrations.scheduler.protected_executor import (
+    ProtectedScheduledTaskExecutor,
+)
+
+from seven.core.integrations.event_publisher import (
+    IntegrationEventPublisher,
+)
+
+from seven.core.integrations.workflows.agent_handler import (
+    WorkflowAgentActionHandler,
+)
+from seven.core.integrations.workflows.engine import WorkflowEngine
+from seven.core.integrations.workflows.event_engine import (
+    EventPublishingWorkflowEngine,
+)
+from seven.core.integrations.workflows.policy import (
+    WorkflowExecutionPolicy,
+)
+from seven.core.integrations.workflows.validation import (
+    DefaultWorkflowValidator,
+)
+
+from seven.core.conversations.user_data_deletion_service import (
+    UserDataDeletionService,
+)
+
 def create_logger_config(
     config_manager: ConfigurationManager,
 ) -> LoggerConfig:
@@ -74,6 +122,11 @@ def create_ai_config(
 ) -> AIConfig:
     """Retrieve AI configuration."""
     return config_manager.config.ai
+
+
+def get_ai_model(config_manager: ConfigurationManager) -> str:
+    """Resolve the configured model for autonomous reasoning."""
+    return config_manager.config.ai.model
 
 
 def create_database_config(
@@ -320,6 +373,10 @@ class SevenContainer(containers.DeclarativeContainer):
         memory_service=memory_service,
     )
 
+    user_data_deletion_service = providers.Factory(
+        UserDataDeletionService,
+    )
+
     # AI Configuration
     ai_config = providers.Callable(
         create_ai_config,
@@ -407,6 +464,120 @@ class SevenContainer(containers.DeclarativeContainer):
         context_manager=conversation_context_manager,
     )
 
+    # Protected Agent Tool Execution
+    safety_policy_engine = providers.Singleton(
+        SafetyPolicyEngine,
+    )
+
+    tool_authorizer = providers.Singleton(
+        ToolAuthorizer,
+        policy_engine=safety_policy_engine,
+    )
+
+    confirmation_manager = providers.Singleton(
+        ConfirmationManager,
+    )
+
+    tool_registry = providers.Singleton(
+        ToolRegistry,
+    )
+
+    tool_execution_engine = providers.Singleton(
+        ToolExecutionEngine,
+        registry=tool_registry,
+        event_bus=event_bus,
+    )
+
+        # Protected Background Task Execution
+    background_task_queue = providers.Singleton(
+        BackgroundTaskQueue,
+    )
+
+    protected_background_executor = providers.Singleton(
+        ProtectedBackgroundTaskEngine,
+        tool_execution_engine=tool_execution_engine,
+        tool_authorizer=tool_authorizer,
+    )
+
+    background_worker_pool = providers.Singleton(
+        BackgroundWorkerPool,
+        task_queue=background_task_queue,
+        executor=protected_background_executor,
+        worker_count=3,
+    )
+
+    background_worker_integration_service = providers.Singleton(
+        BackgroundWorkerIntegrationService,
+        worker_pool=background_worker_pool,
+    )
+
+    reasoning_engine = providers.Factory(
+        ReasoningEngine,
+        ai_engine=ai_engine,
+        tool_execution_engine=tool_execution_engine,
+        model=providers.Callable(
+            get_ai_model,
+            config_manager,
+        ),
+        tool_authorizer=tool_authorizer,
+        confirmation_manager=confirmation_manager,
+    )
+
+        # Protected Scheduled Task Execution
+    protected_scheduled_task_executor = providers.Singleton(
+        ProtectedScheduledTaskExecutor,
+        tool_execution_engine=tool_execution_engine,
+        tool_authorizer=tool_authorizer,
+    )
+
+    schedule_validator = providers.Singleton(
+        DefaultScheduleValidator,
+    )
+
+    scheduled_task_engine = providers.Singleton(
+        ScheduledTaskEngine,
+        action_handler=protected_scheduled_task_executor,
+        validator=schedule_validator,
+    )
+
+        # Protected Workflow Execution
+    workflow_agent_action_handler = providers.Singleton(
+        WorkflowAgentActionHandler,
+        tool_engine=tool_execution_engine,
+        tool_registry=tool_registry,
+        tool_authorizer=tool_authorizer,
+        confirmation_manager=confirmation_manager,
+    )
+
+    workflow_validator = providers.Singleton(
+        DefaultWorkflowValidator,
+    )
+
+    workflow_execution_policy = providers.Singleton(
+        WorkflowExecutionPolicy,
+    )
+
+    workflow_engine = providers.Singleton(
+        WorkflowEngine,
+        action_handler=workflow_agent_action_handler,
+        validator=workflow_validator,
+        policy=workflow_execution_policy,
+    )
+
+    # Workflow Lifecycle Events
+    integration_event_publisher = providers.Singleton(
+        IntegrationEventPublisher,
+        event_bus=event_bus,
+    )
+
+    event_publishing_workflow_engine = providers.Singleton(
+        EventPublishingWorkflowEngine,
+        action_handler=workflow_agent_action_handler,
+        validator=workflow_validator,
+        event_publisher=integration_event_publisher,
+        policy=workflow_execution_policy,
+    )
+
     # AI Configuration Coordination
     ai_configuration_coordinator = providers.Singleton(
         AIConfigurationCoordinator,
@@ -443,6 +614,7 @@ class SevenContainer(containers.DeclarativeContainer):
         IntegrationServiceManager,
         services=providers.List(
             system_information_service,
+            background_worker_integration_service,
         ),
     )
 
@@ -461,6 +633,7 @@ class SevenContainer(containers.DeclarativeContainer):
         ),
     )
 
+
 def initialize_container(container: SevenContainer) -> None:
     """Start Seven through Runtime Manager."""
     container.runtime_manager().start()
@@ -468,8 +641,16 @@ def initialize_container(container: SevenContainer) -> None:
 
 
 
-def shutdown_container(container: SevenContainer) -> None:
-    """Stop Seven and release container resources."""
+def shutdown_container(
+    container: SevenContainer,
+    async_runner: Any | None = None,
+    *,
+    stop_runtime: bool = True,
+) -> None:
+    """Stop the application runtime and release container resources."""
+    if stop_runtime:
+        runtime_manager = container.runtime_manager()
+        runtime_manager.stop()
 
     async def close_resources() -> None:
         resources = (
@@ -478,33 +659,34 @@ def shutdown_container(container: SevenContainer) -> None:
             ("database_session_manager", "dispose"),
         )
 
-        first_error: Exception | None = None
+        errors: list[Exception] = []
 
         for provider_name, method_name in resources:
-            resource_provider = getattr(
-                container,
-                provider_name,
-                None,
-            )
-
-            if resource_provider is None:
+            provider = getattr(container, provider_name, None)
+            if provider is None:
                 continue
 
-            try:
-                resource = resource_provider()
-                cleanup = getattr(resource, method_name, None)
+            resource = provider()
+            method = getattr(resource, method_name, None)
 
-                if callable(cleanup):
-                    await cleanup()
+            if callable(method):
+                try:
+                    result = method()
+                    if asyncio.iscoroutine(result):
+                        await result
+                except Exception as exc:
+                    errors.append(exc)
 
-            except Exception as error:
-                if first_error is None:
-                    first_error = error
+        if len(errors) == 1:
+            raise errors[0]
 
-        if first_error is not None:
-            raise first_error
+        if errors:
+            raise ExceptionGroup(
+                "One or more container resources failed to close.",
+                errors,
+            )
 
-    try:
+    if async_runner is not None:
+        async_runner.run(close_resources())
+    else:
         asyncio.run(close_resources())
-    finally:
-        container.runtime_manager().stop()

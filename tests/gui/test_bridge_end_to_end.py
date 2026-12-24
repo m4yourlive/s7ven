@@ -3,7 +3,7 @@
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 
@@ -24,6 +24,8 @@ from seven.core.conversations.user_profile_contracts import (
 from seven.core.database.repositories.user_profile_repository import (
     UserProfileRepository,
 )
+
+
 
 
 class FakeNestedTransaction:
@@ -277,7 +279,10 @@ async def test_end_to_end_extracts_profile_and_personalizes_response(
     assert components["pipeline"].context.message_count == 2
     assert components["session"].nested_transaction_count == 2
 
-    components["session"].commit.assert_awaited_once()
+    components["session"].commit.assert_has_awaits(
+        [call(), call()]
+    )
+    assert components["session"].commit.await_count == 2
     components["session"].rollback.assert_not_awaited()
 
 
@@ -315,7 +320,10 @@ async def test_end_to_end_reuses_existing_profile(
     )
 
     assert components["pipeline"].context.message_count == 2
-    components["session"].commit.assert_awaited_once()
+    components["session"].commit.assert_has_awaits(
+    [call(), call()]
+    )
+    assert components["session"].commit.await_count == 2
 
 
 @pytest.mark.asyncio
@@ -347,4 +355,7 @@ async def test_end_to_end_keeps_ai_available_without_saved_profile(
 
     assert personalization_messages == []
     assert components["pipeline"].context.message_count == 2
-    components["session"].commit.assert_awaited_once()
+    components["session"].commit.assert_has_awaits(
+    [call(), call()]
+    )
+    assert components["session"].commit.await_count == 2

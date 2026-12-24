@@ -2,7 +2,10 @@
 """Tests for the user confirmation workflow."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from math import inf, nan
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
@@ -30,7 +33,7 @@ def make_tool_call(
 
 class TestConfirmationRequest:
     def test_request_creation(self) -> None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         request = ConfirmationRequest(
             tool_name="send_message",
@@ -49,7 +52,7 @@ class TestConfirmationRequest:
             tool_name="send_message",
             call_id=uuid4(),
             arguments={"recipient": "user@example.com"},
-            expires_at=datetime.now(timezone.utc) + timedelta(seconds=60),
+            expires_at=datetime.now(UTC) + timedelta(seconds=60),
         )
 
         with pytest.raises(TypeError):
@@ -61,7 +64,7 @@ class TestConfirmationRequest:
                 tool_name=" ",
                 call_id=uuid4(),
                 arguments={},
-                expires_at=datetime.now(timezone.utc) + timedelta(seconds=60),
+                expires_at=datetime.now(UTC) + timedelta(seconds=60),
             )
 
     def test_rejects_naive_expiration_datetime(self) -> None:
@@ -74,7 +77,7 @@ class TestConfirmationRequest:
             )
 
     def test_rejects_expiration_before_creation(self) -> None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         with pytest.raises(ValueError):
             ConfirmationRequest(
@@ -353,3 +356,270 @@ class TestConfirmationManager:
 
         with pytest.raises(TypeError):
             manager.resolve(request.request_id, approved=1)
+
+    @pytest.mark.parametrize("timeout", [nan, inf, -inf])
+    def test_non_finite_timeout_is_rejected(self, timeout: float) -> None:
+        manager = ConfirmationManager()
+
+        with pytest.raises(ValueError):
+            manager.create_request(
+                make_tool_call(),
+                timeout_seconds=timeout,
+            )
+
+    def test_timeout_above_maximum_is_rejected(self) -> None:
+        manager = ConfirmationManager(max_timeout_seconds=30)
+
+        with pytest.raises(ValueError):
+            manager.create_request(
+                make_tool_call(),
+                timeout_seconds=31,
+            )
+
+    @pytest.mark.asyncio
+    async def test_pending_request_limit_is_enforced(self) -> None:
+        manager = ConfirmationManager(max_pending_requests=1)
+
+        manager.create_request(make_tool_call())
+
+        with pytest.raises(RuntimeError):
+            manager.create_request(make_tool_call())
+
+        assert manager.pending_count == 1
+
+    @pytest.mark.asyncio
+    async def test_nested_arguments_are_immutable(self) -> None:
+        manager = ConfirmationManager()
+        call = make_tool_call(
+            arguments={
+                "payload": {
+                    "recipient": "safe@example.com",
+                    "labels": ["approved", "external"],
+                }
+            }
+        )
+
+        request = manager.create_request(call)
+        payload = request.arguments["payload"]
+
+        with pytest.raises(TypeError):
+            payload["recipient"] = "attacker@example.com"
+
+        with pytest.raises((AttributeError, TypeError)):
+            payload["labels"].append("modified")
+
+    @pytest.mark.asyncio
+    async def test_nested_argument_mutation_does_not_change_approval_snapshot(
+        self,
+    ) -> None:
+        manager = ConfirmationManager()
+        nested_arguments = {
+            "payload": {
+                "recipient": "safe@example.com",
+            }
+        }
+        call = make_tool_call(arguments=nested_arguments)
+        request = manager.create_request(call)
+
+        manager.resolve(request.request_id, approved=True)
+
+        nested_arguments["payload"]["recipient"] = "attacker@example.com"
+
+        altered_call = make_tool_call(
+            tool_name=call.tool_name,
+            arguments={
+                "payload": {
+                    "recipient": "attacker@example.com",
+                }
+            },
+        )
+        altered_call = ToolCall(
+            tool_name=call.tool_name,
+            arguments=altered_call.arguments,
+            call_id=call.call_id,
+        )
+
+        assert manager.consume_approval(
+            request.request_id,
+            altered_call,
+        ) is False
+
+    @pytest.mark.asyncio
+    async def test_history_is_pruned_when_limit_is_reached(self) -> None:
+        manager = ConfirmationManager(
+            max_history=2,
+            max_pending_requests=2,
+        )
+
+        first = manager.create_request(make_tool_call())
+        manager.resolve(first.request_id, approved=False)
+
+        second = manager.create_request(make_tool_call())
+        manager.resolve(second.request_id, approved=False)
+
+        manager.create_request(make_tool_call())
+
+        with pytest.raises(KeyError):
+            manager.get_request(first.request_id)
+
+        assert manager.get_request(second.request_id).status is (
+            ConfirmationStatus.REJECTED
+        )
+
+    @pytest.mark.asyncio
+    async def test_decided_by_length_is_limited(self) -> None:
+        manager = ConfirmationManager()
+        request = manager.create_request(make_tool_call())
+
+        with pytest.raises(ValueError):
+            manager.resolve(
+                request.request_id,
+                approved=True,
+                decided_by="u" * 129,
+            )
+
+    @pytest.mark.asyncio
+    async def test_reason_length_is_limited(self) -> None:
+        manager = ConfirmationManager()
+        request = manager.create_request(make_tool_call())
+
+        with pytest.raises(ValueError):
+            manager.resolve(
+                request.request_id,
+                approved=True,
+                reason="r" * 1025,
+            )
+
+    @pytest.mark.asyncio
+    async def test_concurrent_resolution_only_succeeds_once(self) -> None:
+        manager = ConfirmationManager()
+        request = manager.create_request(make_tool_call())
+        barrier = Barrier(2)
+
+        def resolve_request(approved: bool) -> str:
+            barrier.wait()
+
+            try:
+                manager.resolve(
+                    request.request_id,
+                    approved=approved,
+                    decided_by="user",
+                )
+                return "resolved"
+            except ValueError:
+                return "rejected"
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(
+                executor.map(resolve_request, [True, False])
+            )
+
+        assert results.count("resolved") == 1
+        assert results.count("rejected") == 1
+        assert manager.pending_count == 0
+
+
+    @pytest.mark.asyncio
+    async def test_approval_from_another_thread_resolves_async_waiter(
+        self,
+    ) -> None:
+        manager = ConfirmationManager()
+        request = manager.create_request(make_tool_call())
+
+        waiter = asyncio.create_task(
+            manager.wait_for_decision(request.request_id)
+        )
+
+        await asyncio.sleep(0)
+
+        loop = asyncio.get_running_loop()
+        decision = await loop.run_in_executor(
+            None,
+            lambda: manager.resolve(
+                request.request_id,
+                approved=True,
+                decided_by="user",
+            ),
+        )
+
+        result = await asyncio.wait_for(waiter, timeout=1)
+
+        assert decision.status is ConfirmationStatus.APPROVED
+        assert result == decision
+
+    @pytest.mark.asyncio
+    async def test_rejection_from_another_thread_resolves_async_waiter(
+        self,
+    ) -> None:
+        manager = ConfirmationManager()
+        request = manager.create_request(make_tool_call())
+
+        waiter = asyncio.create_task(
+            manager.wait_for_decision(request.request_id)
+        )
+
+        await asyncio.sleep(0)
+
+        loop = asyncio.get_running_loop()
+        decision = await loop.run_in_executor(
+            None,
+            lambda: manager.resolve(
+                request.request_id,
+                approved=False,
+                decided_by="user",
+            ),
+        )
+
+        result = await asyncio.wait_for(waiter, timeout=1)
+
+        assert decision.status is ConfirmationStatus.REJECTED
+        assert result == decision
+
+    @pytest.mark.asyncio
+    async def test_approved_request_expires_before_consumption(self) -> None:
+        manager = ConfirmationManager()
+        call = make_tool_call()
+
+        request = manager.create_request(
+            call,
+            timeout_seconds=0.02,
+        )
+
+        manager.resolve(request.request_id, approved=True)
+
+        await asyncio.sleep(0.04)
+
+        assert manager.consume_approval(request.request_id, call) is False
+        assert manager.get_request(
+            request.request_id
+        ).status is ConfirmationStatus.EXPIRED
+
+    @pytest.mark.asyncio
+    async def test_expired_approved_request_is_pruned_from_history(
+        self,
+    ) -> None:
+        manager = ConfirmationManager(
+            max_history=2,
+            max_pending_requests=2,
+        )
+
+        first = manager.create_request(
+            make_tool_call(),
+            timeout_seconds=0.02,
+        )
+        manager.resolve(first.request_id, approved=True)
+
+        await asyncio.sleep(0.04)
+
+        second = manager.create_request(make_tool_call())
+        third = manager.create_request(make_tool_call())
+
+        with pytest.raises(KeyError):
+            manager.get_request(first.request_id)
+
+        assert manager.get_request(second.request_id).status is (
+            ConfirmationStatus.PENDING
+        )
+        assert manager.get_request(third.request_id).status is (
+            ConfirmationStatus.PENDING
+        )

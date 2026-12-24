@@ -1,11 +1,13 @@
+
 """End-to-end database integration tests."""
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import String, select
+from sqlalchemy import String, delete, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from seven.core.database import Base, DatabaseConfig, DatabaseManager
+from seven.core.database.models import Conversation, Memory, Message
 from seven.core.database.repositories import BaseRepository
 
 
@@ -38,7 +40,12 @@ async def database_manager(database_config):
         await connection.run_sync(
             lambda sync_connection: Base.metadata.create_all(
                 sync_connection,
-                tables=[IntegrationTestModel.__table__],
+                tables=[
+                    IntegrationTestModel.__table__,
+                    Conversation.__table__,
+                    Message.__table__,
+                    Memory.__table__,
+                ],
             )
         )
 
@@ -138,3 +145,130 @@ async def test_repository_update_and_delete(
         await session.commit()
 
         assert await repository.get_by_id(entity_id) is None
+
+
+@pytest.mark.asyncio
+async def test_deleting_conversation_cascades_to_messages(
+    database_manager,
+) -> None:
+    async with database_manager.session_manager.session() as session:
+        conversation = Conversation(title="Conversation to delete")
+        session.add(conversation)
+        await session.flush()
+
+        conversation_id = conversation.id
+        message_ids = []
+
+        for content in ("First message", "Second message"):
+            message = Message(
+                conversation_id=conversation_id,
+                role="user",
+                content=content,
+            )
+            session.add(message)
+            await session.flush()
+            message_ids.append(message.id)
+
+        await session.commit()
+
+    async with database_manager.session_manager.session() as session:
+        await session.execute(
+            delete(Conversation).where(
+                Conversation.id == conversation_id
+            )
+        )
+        await session.commit()
+
+    async with database_manager.session_manager.session() as session:
+        for message_id in message_ids:
+            assert await session.get(Message, message_id) is None
+
+
+@pytest.mark.asyncio
+async def test_deleting_conversation_preserves_memory_without_source(
+    database_manager,
+) -> None:
+    async with database_manager.session_manager.session() as session:
+        conversation = Conversation(title="Memory source")
+        session.add(conversation)
+        await session.flush()
+
+        memory = Memory(
+            conversation_id=conversation.id,
+            content="User prefers concise answers.",
+            category="preference",
+            importance=0.9,
+        )
+        session.add(memory)
+        await session.flush()
+
+        conversation_id = conversation.id
+        memory_id = memory.id
+
+        await session.commit()
+
+    async with database_manager.session_manager.session() as session:
+        await session.execute(
+            delete(Conversation).where(
+                Conversation.id == conversation_id
+            )
+        )
+        await session.commit()
+
+    async with database_manager.session_manager.session() as session:
+        preserved_memory = await session.get(Memory, memory_id)
+
+        assert preserved_memory is not None
+        assert preserved_memory.content == "User prefers concise answers."
+        assert preserved_memory.conversation_id is None
+
+
+@pytest.mark.asyncio
+async def test_bridge_lists_and_deletes_persisted_memory(
+    database_manager,
+) -> None:
+    from seven.gui.bridge import FrontendBridge
+
+    async with database_manager.session_manager.session() as session:
+        memory = Memory(
+            content="User prefers concise answers.",
+            category="preference",
+            importance=0.9,
+        )
+        session.add(memory)
+        await session.flush()
+        memory_id = str(memory.id)
+        await session.commit()
+
+    bridge = FrontendBridge(
+        database_session_manager_provider=lambda: (
+            database_manager.session_manager
+        ),
+    )
+
+    listed = await bridge._list_memories_async(limit=50, offset=0)
+
+    assert listed["success"] is True
+    assert len(listed["memories"]) == 1
+    assert listed["memories"][0]["id"] == memory_id
+    assert listed["memories"][0]["content"] == (
+        "User prefers concise answers."
+    )
+
+    deleted = await bridge._delete_memory_async(memory_id)
+
+    assert deleted == {
+        "success": True,
+        "memory_id": memory_id,
+    }
+
+    async with database_manager.session_manager.session() as session:
+        assert await session.get(Memory, memory_id) is None
+
+    listed_after_delete = await bridge._list_memories_async(
+        limit=50,
+        offset=0,
+    )
+
+    assert listed_after_delete["success"] is True
+    assert listed_after_delete["memories"] == []

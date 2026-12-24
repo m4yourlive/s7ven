@@ -1,3 +1,4 @@
+
 """Asynchronous SQLAlchemy database session management."""
 
 from __future__ import annotations
@@ -5,6 +6,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -13,6 +15,19 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from seven.core.database.database_config import DatabaseConfig
+
+
+def _enable_sqlite_foreign_keys(
+    dbapi_connection: object,
+    connection_record: object,
+) -> None:
+    """Enable foreign-key enforcement for every SQLite connection."""
+    cursor = dbapi_connection.cursor()
+
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        cursor.close()
 
 
 class DatabaseSessionManager:
@@ -31,6 +46,14 @@ class DatabaseSessionManager:
             echo=echo,
             pool_pre_ping=True,
         )
+
+        if config.database_url.get_backend_name() == "sqlite":
+            event.listen(
+                self._engine.sync_engine,
+                "connect",
+                _enable_sqlite_foreign_keys,
+            )
+
         self._session_factory = async_sessionmaker(
             bind=self._engine,
             class_=AsyncSession,
@@ -41,12 +64,12 @@ class DatabaseSessionManager:
 
     @property
     def engine(self) -> AsyncEngine:
-        """Return the managed asynchronous engine."""
+        """Return the managed asynchronous database engine."""
         return self._engine
 
     @property
     def session_factory(self) -> async_sessionmaker[AsyncSession]:
-        """Return the asynchronous session factory."""
+        """Return the asynchronous database session factory."""
         return self._session_factory
 
     @property
@@ -65,7 +88,16 @@ class DatabaseSessionManager:
         )
 
         async with self._engine.connect() as connection:
-            await connection.run_sync(lambda sync_connection: None)
+            if self._config.database_url.get_backend_name() == "sqlite":
+                result = await connection.exec_driver_sql(
+                    "PRAGMA foreign_keys"
+                )
+                foreign_keys_enabled = result.scalar_one()
+
+                if foreign_keys_enabled != 1:
+                    raise RuntimeError(
+                        "SQLite foreign-key enforcement could not be enabled."
+                    )
 
         self._initialized = True
 

@@ -21,6 +21,7 @@ Requires-Dist: openai>=1.0
 Requires-Dist: psutil>=6.0
 Requires-Dist: pystray>=0.19.5
 Requires-Dist: pillow>=13.0.0
+Requires-Dist: alembic>=1.13
 Dynamic: license-file
 
 # Seven — Personal Autonomous AI Companion
