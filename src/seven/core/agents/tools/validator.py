@@ -1,10 +1,10 @@
 """JSON Schema subset validator for tool arguments."""
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
 from seven.core.agents.tools.exceptions import ToolArgumentValidationError
-
 
 class ToolArgumentValidator:
     """Validate tool arguments against their parameter schema."""
@@ -25,6 +25,11 @@ class ToolArgumentValidator:
                 "Tool parameter schema must be a mapping."
             )
 
+        if not all(isinstance(key, str) for key in arguments):
+            raise ToolArgumentValidationError(
+                "Tool argument keys must be strings."
+            )
+
         if not schema:
             return
 
@@ -40,6 +45,11 @@ class ToolArgumentValidator:
         schema: Mapping[str, Any],
         path: str,
     ) -> None:
+        if not isinstance(schema, Mapping):
+            raise ToolArgumentValidationError(
+                f"Schema for {path} must be a mapping."
+            )
+
         expected_type = schema.get("type")
 
         if expected_type is not None:
@@ -48,10 +58,21 @@ class ToolArgumentValidator:
                     f"{path} must have type '{expected_type}'."
                 )
 
-        if "enum" in schema and value not in schema["enum"]:
-            raise ToolArgumentValidationError(
-                f"{path} must be one of the allowed values."
-            )
+        if "enum" in schema:
+            allowed_values = schema["enum"]
+
+            if (
+                not isinstance(allowed_values, list)
+                or not allowed_values
+            ):
+                raise ToolArgumentValidationError(
+                    f"{path} schema enum must be a non-empty list."
+                )
+
+            if value not in allowed_values:
+                raise ToolArgumentValidationError(
+                    f"{path} must be one of the allowed values."
+                )
 
         if isinstance(value, Mapping):
             self._validate_object(value, schema, path)
@@ -59,14 +80,17 @@ class ToolArgumentValidator:
         elif isinstance(value, str):
             self._validate_string(value, schema, path)
 
-        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        elif isinstance(value, bool):
+            return
+
+        elif isinstance(value, (int, float)):
             self._validate_number(value, schema, path)
 
         elif isinstance(value, list):
             self._validate_array(value, schema, path)
 
     @staticmethod
-    def _matches_type(value: Any, expected_type: str) -> bool:
+    def _matches_type(value: Any, expected_type: Any) -> bool:
         """Check a value against a supported JSON Schema type."""
         type_checks = {
             "object": lambda item: isinstance(item, Mapping),
@@ -81,9 +105,12 @@ class ToolArgumentValidator:
         }
 
         if not isinstance(expected_type, str):
-            return False
+            raise ToolArgumentValidationError(
+                "Schema type must be a string."
+            )
 
         checker = type_checks.get(expected_type)
+
         if checker is None:
             raise ToolArgumentValidationError(
                 f"Unsupported schema type '{expected_type}'."
@@ -106,11 +133,21 @@ class ToolArgumentValidator:
                 f"{path} schema properties must be a mapping."
             )
 
+        if not all(isinstance(key, str) for key in properties):
+            raise ToolArgumentValidationError(
+                f"{path} schema property names must be strings."
+            )
+
         if not isinstance(required, list) or not all(
             isinstance(item, str) for item in required
         ):
             raise ToolArgumentValidationError(
                 f"{path} schema required must be a list of strings."
+            )
+
+        if not isinstance(additional_properties, bool):
+            raise ToolArgumentValidationError(
+                f"{path} schema additionalProperties must be a boolean."
             )
 
         for key in required:
@@ -120,14 +157,14 @@ class ToolArgumentValidator:
                 )
 
         for key, item in value.items():
-            property_schema = properties.get(key)
-
-            if property_schema is None:
-                if additional_properties is False:
+            if key not in properties:
+                if not additional_properties:
                     raise ToolArgumentValidationError(
                         f"{path}.{key} is not an allowed property."
                     )
                 continue
+
+            property_schema = properties[key]
 
             if not isinstance(property_schema, Mapping):
                 raise ToolArgumentValidationError(
@@ -149,6 +186,28 @@ class ToolArgumentValidator:
         min_length = schema.get("minLength")
         max_length = schema.get("maxLength")
 
+        for name, bound in (
+            ("minLength", min_length),
+            ("maxLength", max_length),
+        ):
+            if bound is not None and (
+                isinstance(bound, bool)
+                or not isinstance(bound, int)
+                or bound < 0
+            ):
+                raise ToolArgumentValidationError(
+                    f"{path} schema {name} must be a non-negative integer."
+                )
+
+        if (
+            min_length is not None
+            and max_length is not None
+            and min_length > max_length
+        ):
+            raise ToolArgumentValidationError(
+                f"{path} schema minLength cannot exceed maxLength."
+            )
+
         if min_length is not None and len(value) < min_length:
             raise ToolArgumentValidationError(
                 f"{path} must contain at least {min_length} characters."
@@ -165,8 +224,39 @@ class ToolArgumentValidator:
         schema: Mapping[str, Any],
         path: str,
     ) -> None:
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ToolArgumentValidationError(
+                f"{path} must be a finite number."
+            )
+
         minimum = schema.get("minimum")
         maximum = schema.get("maximum")
+
+        for name, bound in (
+            ("minimum", minimum),
+            ("maximum", maximum),
+        ):
+            if bound is not None:
+                if (
+                    isinstance(bound, bool)
+                    or not isinstance(bound, (int, float))
+                    or (
+                        isinstance(bound, float)
+                        and not math.isfinite(bound)
+                    )
+                ):
+                    raise ToolArgumentValidationError(
+                        f"{path} schema {name} must be a finite number."
+                    )
+
+        if (
+            minimum is not None
+            and maximum is not None
+            and minimum > maximum
+        ):
+            raise ToolArgumentValidationError(
+                f"{path} schema minimum cannot exceed maximum."
+            )
 
         if minimum is not None and value < minimum:
             raise ToolArgumentValidationError(
@@ -187,6 +277,28 @@ class ToolArgumentValidator:
         min_items = schema.get("minItems")
         max_items = schema.get("maxItems")
         item_schema = schema.get("items")
+
+        for name, bound in (
+            ("minItems", min_items),
+            ("maxItems", max_items),
+        ):
+            if bound is not None and (
+                isinstance(bound, bool)
+                or not isinstance(bound, int)
+                or bound < 0
+            ):
+                raise ToolArgumentValidationError(
+                    f"{path} schema {name} must be a non-negative integer."
+                )
+
+        if (
+            min_items is not None
+            and max_items is not None
+            and min_items > max_items
+        ):
+            raise ToolArgumentValidationError(
+                f"{path} schema minItems cannot exceed maxItems."
+            )
 
         if min_items is not None and len(value) < min_items:
             raise ToolArgumentValidationError(

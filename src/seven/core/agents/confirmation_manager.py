@@ -16,7 +16,7 @@ from seven.core.agents.confirmation import (
     ConfirmationStatus,
 )
 from seven.core.agents.tools.models import ToolCall
-
+from types import MappingProxyType
 
 def _freeze_value(value: Any) -> Any:
     """Create an immutable snapshot of supported argument containers."""
@@ -48,7 +48,7 @@ class _FrozenMapping(Mapping):
     """Immutable mapping used for nested argument snapshots."""
 
     def __init__(self, values: dict[str, Any]) -> None:
-        self._values = values
+        self._values = MappingProxyType(dict(values))
 
     def __getitem__(self, key: str) -> Any:
         return self._values[key]

@@ -43,3 +43,5 @@ build/
 .env
 .env.*
 !.env.example
+# Generated test reports
+reports/

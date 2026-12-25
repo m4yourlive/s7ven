@@ -409,6 +409,25 @@ class TestConfirmationManager:
             payload["labels"].append("modified")
 
     @pytest.mark.asyncio
+    async def test_frozen_mapping_internal_storage_is_immutable(self) -> None:
+        manager = ConfirmationManager()
+        call = make_tool_call(
+            arguments={
+                "payload": {
+                    "recipient": "safe@example.com",
+                }
+            }
+        )
+
+        request = manager.create_request(call)
+        payload = request.arguments["payload"]
+
+        with pytest.raises(TypeError):
+            payload._values["recipient"] = "attacker@example.com"
+
+        assert payload["recipient"] == "safe@example.com"
+
+    @pytest.mark.asyncio
     async def test_nested_argument_mutation_does_not_change_approval_snapshot(
         self,
     ) -> None:
