@@ -4,7 +4,6 @@
 import asyncio
 import threading
 from concurrent.futures import TimeoutError as FutureTimeoutError
-from typing import Coroutine, Any
 
 from seven.core.integrations.background.worker import BackgroundWorkerPool
 
@@ -46,16 +45,21 @@ class BackgroundWorkerIntegrationService:
 
     @property
     def is_running(self) -> bool:
+        with self._lock:
+            thread = self._thread
+            loop = self._loop
+
         return (
-            self._thread is not None
-            and self._thread.is_alive()
-            and self._loop is not None
-            and self._loop.is_running()
+            thread is not None
+            and thread.is_alive()
+            and loop is not None
+            and loop.is_running()
             and self._worker_pool.is_running
         )
 
     def start(self) -> None:
         """Start the worker pool on its dedicated event loop."""
+
         with self._lock:
             if self.is_running:
                 return
@@ -98,6 +102,7 @@ class BackgroundWorkerIntegrationService:
 
     def stop(self) -> None:
         """Stop workers and shut down their dedicated event loop."""
+
         with self._lock:
             thread = self._thread
             loop = self._loop
@@ -115,8 +120,11 @@ class BackgroundWorkerIntegrationService:
                     "Background worker event loop is unavailable."
                 )
 
+        async def stop_pool() -> None:
+            await asyncio.shield(self._worker_pool.stop())
+
         future = asyncio.run_coroutine_threadsafe(
-            self._worker_pool.stop(),
+            stop_pool(),
             loop,
         )
 
@@ -125,24 +133,27 @@ class BackgroundWorkerIntegrationService:
         except FutureTimeoutError as exc:
             future.cancel()
             raise TimeoutError(
-                "Background worker shutdown timed out."
+                "Background worker shutdown timed out. "
+                "The event loop remains available for cleanup."
             ) from exc
 
         self._stop_loop_thread()
 
     def _run_event_loop(self) -> None:
-        """Create and run the dedicated event loop."""
+        """Create, run, and clean up the dedicated event loop."""
+
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
-        self._loop = loop
+        with self._lock:
+            self._loop = loop
 
         try:
             loop.run_until_complete(self._worker_pool.start())
         except BaseException as exc:
             self._startup_error = exc
             self._ready.set()
-            loop.close()
+            self._cleanup_event_loop(loop)
             return
 
         self._ready.set()
@@ -150,6 +161,15 @@ class BackgroundWorkerIntegrationService:
         try:
             loop.run_forever()
         finally:
+            self._cleanup_event_loop(loop)
+
+    def _cleanup_event_loop(
+        self,
+        loop: asyncio.AbstractEventLoop,
+    ) -> None:
+        """Cancel pending tasks and shut down loop resources."""
+
+        try:
             pending = asyncio.all_tasks(loop)
 
             for task in pending:
@@ -161,11 +181,18 @@ class BackgroundWorkerIntegrationService:
                 )
 
             loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.run_until_complete(
+                loop.shutdown_default_executor(
+                    timeout=self._shutdown_timeout
+                )
+            )
+        finally:
             loop.close()
             asyncio.set_event_loop(None)
 
     def _stop_loop_thread(self) -> None:
         """Stop the event loop thread and release references."""
+
         with self._lock:
             loop = self._loop
             thread = self._thread
@@ -182,5 +209,6 @@ class BackgroundWorkerIntegrationService:
                 )
 
         with self._lock:
-            self._loop = None
-            self._thread = None
+            if thread is None or not thread.is_alive():
+                self._loop = None
+                self._thread = None

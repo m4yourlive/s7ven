@@ -57,7 +57,11 @@ class MemoryRepository(BaseRepository[Memory]):
         statement = (
             select(Memory)
             .where(Memory.category == category)
-            .order_by(Memory.importance.desc(), Memory.created_at.desc())
+            .order_by(
+                Memory.importance.desc(),
+                Memory.created_at.desc(),
+                Memory.id.desc(),
+            )
             .offset(offset)
         )
 
@@ -76,7 +80,9 @@ class MemoryRepository(BaseRepository[Memory]):
     ) -> list[Memory]:
         """Retrieve memories above a minimum importance threshold."""
         if not 0.0 <= min_importance <= 1.0:
-            raise ValueError("Minimum importance must be between 0.0 and 1.0.")
+            raise ValueError(
+                "Minimum importance must be between 0.0 and 1.0."
+            )
 
         if limit < 1:
             raise ValueError("Limit must be greater than zero.")
@@ -84,7 +90,11 @@ class MemoryRepository(BaseRepository[Memory]):
         statement = (
             select(Memory)
             .where(Memory.importance >= min_importance)
-            .order_by(Memory.importance.desc(), Memory.created_at.desc())
+            .order_by(
+                Memory.importance.desc(),
+                Memory.created_at.desc(),
+                Memory.id.desc(),
+            )
             .limit(limit)
         )
 
@@ -132,6 +142,7 @@ class MemoryRepository(BaseRepository[Memory]):
             .order_by(
                 Memory.importance.desc(),
                 Memory.created_at.desc(),
+                Memory.id.desc(),
             )
             .limit(limit)
         )

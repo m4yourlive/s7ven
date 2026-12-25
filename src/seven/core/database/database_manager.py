@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ class DatabaseManager:
             echo=echo,
         )
         self._initialized = False
+        self._lifecycle_lock = asyncio.Lock()
 
     @property
     def config(self) -> DatabaseConfig:
@@ -63,7 +65,6 @@ class DatabaseManager:
 
         return Config(str(config_path))
 
-
     @staticmethod
     def _run_upgrade(
         connection: Any,
@@ -75,29 +76,33 @@ class DatabaseManager:
 
     async def initialize(self) -> None:
         """Initialize the database and apply pending migrations."""
-        if self._initialized:
-            return
+        async with self._lifecycle_lock:
+            if self._initialized:
+                return
 
-        await self._session_manager.initialize()
+            try:
+                await self._session_manager.initialize()
 
-        try:
-            alembic_config = self._get_alembic_config()
-            alembic_config.attributes["database_config"] = self._config
-
-            async with self.engine.connect() as connection:
-                await connection.run_sync(
-                    self._run_upgrade,
-                    alembic_config,
+                alembic_config = self._get_alembic_config()
+                alembic_config.attributes["database_config"] = (
+                    self._config
                 )
 
-            self._initialized = True
+                async with self.engine.connect() as connection:
+                    await connection.run_sync(
+                        self._run_upgrade,
+                        alembic_config,
+                    )
 
-        except Exception:
-            await self._session_manager.dispose()
-            raise
+                self._initialized = True
 
+            except BaseException:
+                self._initialized = False
+                await self._session_manager.dispose()
+                raise
 
     async def dispose(self) -> None:
         """Release database resources."""
-        await self._session_manager.dispose()
-        self._initialized = False
+        async with self._lifecycle_lock:
+            await self._session_manager.dispose()
+            self._initialized = False

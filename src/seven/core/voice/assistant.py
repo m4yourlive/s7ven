@@ -49,7 +49,6 @@ class VoiceAssistant:
         )
         return response
 
-
     async def process_with_transcription(
         self,
         audio: AudioInput,
@@ -93,6 +92,10 @@ class VoiceAssistant:
         if not isinstance(response, GenerationResponse):
             raise TypeError("response must be a GenerationResponse.")
 
+        # A previous interrupted turn leaves the interruption event set.
+        # Start a fresh turn before beginning synthesis so it can be
+        # interrupted independently of the previous operation.
+        self._turn_manager.reset()
         self._turn_manager.start_speaking()
 
         try:

@@ -1,9 +1,9 @@
 
 """Message repository."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from seven.core.database.models import Message
@@ -25,38 +25,11 @@ class MessageRepository(BaseRepository[Message]):
         content: str,
     ) -> Message:
         """Create a new conversation message."""
-        previous_message = await self.session.scalar(
-            select(Message)
-            .where(Message.conversation_id == conversation_id)
-            .order_by(
-                Message.created_at.desc(),
-                Message.id.desc(),
-            )
-            .limit(1)
-        )
-
-        timestamp = datetime.now(UTC)
-
-        if previous_message is not None:
-            previous_timestamp = previous_message.created_at
-
-            if previous_timestamp.tzinfo is None:
-                previous_timestamp = previous_timestamp.replace(
-                    tzinfo=UTC,
-                )
-
-            minimum_next_timestamp = (
-                previous_timestamp.replace(microsecond=0)
-                + timedelta(seconds=1)
-            )
-
-            timestamp = max(timestamp, minimum_next_timestamp)
-
         message = Message(
             conversation_id=conversation_id,
             role=role,
             content=content,
-            created_at=timestamp,
+            created_at=datetime.now(UTC),
         )
 
         return await self.add(message)
@@ -149,11 +122,12 @@ class MessageRepository(BaseRepository[Message]):
         conversation_id: str,
     ) -> int:
         """Delete all messages belonging to a conversation."""
-        messages = await self.get_by_conversation(conversation_id)
-
-        for message in messages:
-            await self.session.delete(message)
+        result = await self.session.execute(
+            delete(Message)
+            .where(Message.conversation_id == conversation_id)
+            .execution_options(synchronize_session="fetch"),
+        )
 
         await self.session.flush()
 
-        return len(messages)
+        return int(result.rowcount or 0)

@@ -1,13 +1,11 @@
 
 """Conversation message persistence service."""
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from seven.core.database.models import Message
-from seven.core.database.repositories import (
-    ConversationRepository,
-    MessageRepository,
-)
+from seven.core.database.models import Conversation, Message
+from seven.core.database.repositories import MessageRepository
 
 
 class MessageService:
@@ -17,8 +15,17 @@ class MessageService:
 
     def __init__(self, session: AsyncSession) -> None:
         """Initialize the message service."""
-        self._conversation_repository = ConversationRepository(session)
+        self._session = session
         self._message_repository = MessageRepository(session)
+
+    async def _conversation_exists(self, conversation_id: str) -> bool:
+        """Check whether a conversation exists without loading its messages."""
+        result = await self._session.execute(
+            select(Conversation.id).where(
+                Conversation.id == conversation_id
+            )
+        )
+        return result.scalar_one_or_none() is not None
 
     async def create(
         self,
@@ -34,11 +41,7 @@ class MessageService:
         if not isinstance(content, str) or not content.strip():
             raise ValueError("Message content cannot be empty.")
 
-        conversation = await self._conversation_repository.get_by_id(
-            conversation_id,
-        )
-
-        if conversation is None:
+        if not await self._conversation_exists(conversation_id):
             raise ValueError(
                 f"Conversation '{conversation_id}' does not exist."
             )
@@ -57,11 +60,7 @@ class MessageService:
         offset: int = 0,
     ) -> list[Message]:
         """Retrieve messages belonging to a conversation."""
-        conversation = await self._conversation_repository.get_by_id(
-            conversation_id,
-        )
-
-        if conversation is None:
+        if not await self._conversation_exists(conversation_id):
             raise ValueError(
                 f"Conversation '{conversation_id}' does not exist."
             )
@@ -88,15 +87,13 @@ class MessageService:
         if role is not None and role not in self.VALID_ROLES:
             raise ValueError(f"Unsupported message role: {role}")
 
-        if conversation_id is not None:
-            conversation = await self._conversation_repository.get_by_id(
-                conversation_id,
+        if (
+            conversation_id is not None
+            and not await self._conversation_exists(conversation_id)
+        ):
+            raise ValueError(
+                f"Conversation '{conversation_id}' does not exist."
             )
-
-            if conversation is None:
-                raise ValueError(
-                    f"Conversation '{conversation_id}' does not exist."
-                )
 
         return await self._message_repository.search(
             query.strip(),
@@ -108,11 +105,7 @@ class MessageService:
 
     async def delete_messages(self, conversation_id: str) -> int:
         """Delete all messages in a conversation."""
-        conversation = await self._conversation_repository.get_by_id(
-            conversation_id,
-        )
-
-        if conversation is None:
+        if not await self._conversation_exists(conversation_id):
             raise ValueError(
                 f"Conversation '{conversation_id}' does not exist."
             )

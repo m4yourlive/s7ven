@@ -1,6 +1,7 @@
 
 """Conversation management service."""
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from seven.core.database.models import Conversation
@@ -12,6 +13,7 @@ class ConversationService:
 
     def __init__(self, session: AsyncSession) -> None:
         """Initialize the conversation service."""
+        self._session = session
         self._repository = ConversationRepository(session)
 
     async def create(
@@ -91,7 +93,12 @@ class ConversationService:
                 "Conversation title cannot exceed 255 characters."
             )
 
-        conversation = await self._repository.get_by_id(conversation_id)
+        result = await self._session.execute(
+            select(Conversation).where(
+                Conversation.id == conversation_id
+            )
+        )
+        conversation = result.scalar_one_or_none()
 
         if conversation is None:
             return None

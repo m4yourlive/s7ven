@@ -200,3 +200,24 @@ async def test_synthesize_response_rejects_invalid_response(assistant):
         await instance.synthesize_response("invalid")
 
     voice_pipeline.synthesize.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_synthesis_after_interruption_starts_a_fresh_turn(assistant):
+    instance, voice_pipeline, _ = assistant
+    from seven.core.ai.models import GenerationResponse
+
+    response = GenerationResponse(
+        content="A fresh response",
+        model="test-model",
+        provider="test-provider",
+    )
+    instance.interrupt()
+    voice_pipeline.synthesize.return_value = b"fresh-audio"
+
+    result = await instance.synthesize_response(response)
+
+    assert result == b"fresh-audio"
+    assert instance.is_interrupted is False
+    assert instance.state is VoiceState.IDLE
+    voice_pipeline.synthesize.assert_awaited_once()

@@ -4,8 +4,9 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from uuid import UUID, uuid4
+from math import isfinite
 from typing import Any
+from uuid import UUID, uuid4
 
 
 class ScheduleType(str, Enum):
@@ -77,6 +78,11 @@ class ScheduledTask:
                 or not isinstance(self.interval_seconds, (int, float))
             ):
                 raise TypeError("interval_seconds must be a number.")
+
+            if isinstance(self.interval_seconds, float) and not isfinite(
+                self.interval_seconds
+            ):
+                raise ValueError("interval_seconds must be finite.")
 
             if self.interval_seconds <= 0:
                 raise ValueError("interval_seconds must be positive.")

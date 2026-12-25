@@ -43,10 +43,7 @@ class ScheduledTaskEngine:
     ) -> ScheduledExecution:
         """Execute a scheduled task and return its execution result."""
 
-        validation_result = self._validator.validate(task)
-
-        if inspect.isawaitable(validation_result):
-            await validation_result
+        await self._invoke(self._validator.validate, task)
 
         if not task.enabled:
             raise ScheduleValidationError(
@@ -68,13 +65,11 @@ class ScheduledTaskEngine:
         started_at = datetime.now(timezone.utc)
 
         try:
-            output = self._action_handler.execute(
+            output = await self._invoke(
+                self._action_handler.execute,
                 task.action,
                 task.parameters,
             )
-
-            if inspect.isawaitable(output):
-                output = await output
 
             execution = ScheduledExecution(
                 schedule_id=task.schedule_id,
@@ -97,7 +92,13 @@ class ScheduledTaskEngine:
                 error="Scheduled task execution was cancelled.",
             )
 
-            await self._save_execution(execution)
+            try:
+                await asyncio.shield(self._save_execution(execution))
+            except Exception as persistence_error:
+                raise asyncio.CancelledError(
+                    "Scheduled task was cancelled; saving its execution "
+                    "record also failed."
+                ) from persistence_error
             raise
 
         except Exception as error:
@@ -123,7 +124,19 @@ class ScheduledTaskEngine:
         if self._execution_store is None:
             return
 
-        result = self._execution_store.save_execution(execution)
+        await self._invoke(
+            self._execution_store.save_execution,
+            execution,
+        )
+
+    @staticmethod
+    async def _invoke(function: Any, *args: Any) -> Any:
+        """Invoke async callables directly and offload sync callables."""
+        if inspect.iscoroutinefunction(function):
+            result = function(*args)
+        else:
+            result = await asyncio.to_thread(function, *args)
 
         if inspect.isawaitable(result):
-            await result
+            return await result
+        return result

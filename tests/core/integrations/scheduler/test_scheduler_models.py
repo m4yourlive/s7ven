@@ -1,5 +1,6 @@
 
 from datetime import datetime, timezone
+from math import inf, nan
 
 import pytest
 
@@ -34,6 +35,18 @@ def test_creates_interval_task():
     )
 
     assert task.interval_seconds == 60
+
+
+@pytest.mark.parametrize("interval", [nan, inf, -inf])
+def test_rejects_non_finite_interval(interval):
+    with pytest.raises(ValueError, match="finite"):
+        ScheduledTask(
+            name="Invalid interval",
+            action="system.health_check",
+            schedule_type=ScheduleType.INTERVAL,
+            run_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            interval_seconds=interval,
+        )
 
 
 def test_normalizes_task_strings():

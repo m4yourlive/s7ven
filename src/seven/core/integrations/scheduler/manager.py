@@ -40,6 +40,7 @@ class SchedulerManager:
         self._tasks: dict[UUID, ScheduledTask] = {}
         self._active_executions: set[asyncio.Task] = set()
         self._lock = asyncio.Lock()
+        self._lifecycle_lock = asyncio.Lock()
 
     @property
     def is_running(self) -> bool:
@@ -50,19 +51,23 @@ class SchedulerManager:
     async def start(self) -> None:
         """Restore enabled tasks and activate the scheduler."""
 
-        async with self._lock:
-            if self._running:
-                return
+        # Serialize start/shutdown across the period in which shutdown waits
+        # for active executions. Otherwise a concurrent start can reactivate
+        # the scheduler before the previous shutdown clears its task set.
+        async with self._lifecycle_lock:
+            async with self._lock:
+                if self._running:
+                    return
 
-            tasks = await self._store.list_tasks()
+                tasks = await self._store.list_tasks()
 
-            self._tasks = {
-                task.schedule_id: task
-                for task in tasks
-                if task.enabled
-            }
+                self._tasks = {
+                    task.schedule_id: task
+                    for task in tasks
+                    if task.enabled
+                }
 
-            self._running = True
+                self._running = True
 
     async def shutdown(self, cancel_running: bool = True) -> None:
         """Stop the scheduler and optionally cancel active executions."""
@@ -70,22 +75,23 @@ class SchedulerManager:
         if not isinstance(cancel_running, bool):
             raise TypeError("cancel_running must be a boolean.")
 
-        async with self._lock:
-            if not self._running:
-                return
+        async with self._lifecycle_lock:
+            async with self._lock:
+                if not self._running:
+                    return
 
-            self._running = False
-            active = tuple(self._active_executions)
+                self._running = False
+                active = tuple(self._active_executions)
 
-            if cancel_running:
-                for execution in active:
-                    execution.cancel()
+                if cancel_running:
+                    for execution in active:
+                        execution.cancel()
 
-        if active:
-            await asyncio.gather(*active, return_exceptions=True)
+            if active:
+                await asyncio.gather(*active, return_exceptions=True)
 
-        async with self._lock:
-            self._active_executions.clear()
+            async with self._lock:
+                self._active_executions.clear()
 
     async def register(self, task: ScheduledTask) -> UUID:
         """Persist and register an enabled scheduled task."""

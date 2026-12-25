@@ -63,6 +63,7 @@ class ConversationRepository(BaseRepository[Conversation]):
             .order_by(
                 Conversation.updated_at.desc(),
                 Conversation.created_at.desc(),
+                Conversation.id.desc(),
             )
             .offset(offset)
             .limit(limit)
@@ -112,6 +113,7 @@ class ConversationRepository(BaseRepository[Conversation]):
             .order_by(
                 Conversation.updated_at.desc(),
                 Conversation.created_at.desc(),
+                Conversation.id.desc(),
             )
             .offset(offset)
             .limit(limit)

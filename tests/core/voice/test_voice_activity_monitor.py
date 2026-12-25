@@ -83,3 +83,19 @@ def test_rejects_invalid_silence_duration(detector):
         match="Silence duration must be positive",
     ):
         VoiceActivityMonitor(detector, silence_duration_ms=0)
+
+
+@pytest.mark.parametrize("duration", [True, 1.5, "600", 0, -1])
+def test_rejects_non_positive_or_non_integer_silence_duration(
+    detector,
+    duration,
+):
+    with pytest.raises(ValueError, match="Silence duration must be positive"):
+        VoiceActivityMonitor(detector, silence_duration_ms=duration)
+
+
+def test_rejects_non_pcm_frame(monitor, detector):
+    with pytest.raises(TypeError, match="PCMFrame"):
+        monitor.process(b"not a frame")
+
+    detector.is_speech.assert_not_called()

@@ -81,6 +81,34 @@ async def test_close_is_idempotent(pipeline, providers):
 
 
 @pytest.mark.asyncio
+async def test_close_attempts_both_providers_when_stt_close_fails(providers):
+    stt, tts = providers
+    stt.close.side_effect = RuntimeError("STT close failed")
+    pipeline = VoicePipeline(stt, tts)
+
+    with pytest.raises(RuntimeError, match="STT close failed"):
+        await pipeline.close()
+
+    stt.close.assert_awaited_once()
+    tts.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_close_retries_provider_that_failed(providers):
+    stt, tts = providers
+    stt.close.side_effect = [RuntimeError("Temporary failure"), None]
+    pipeline = VoicePipeline(stt, tts)
+
+    with pytest.raises(RuntimeError, match="Temporary failure"):
+        await pipeline.close()
+
+    await pipeline.close()
+
+    assert stt.close.await_count == 2
+    assert tts.close.await_count == 1
+
+
+@pytest.mark.asyncio
 async def test_transcribe_after_close_raises_error(pipeline):
     await pipeline.close()
 

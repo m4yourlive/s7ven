@@ -1,6 +1,7 @@
 
 """Filesystem tools for autonomous agent integration."""
 
+import asyncio
 import base64
 
 from seven.core.agents.tools.interfaces.tool import Tool
@@ -58,7 +59,8 @@ class ReadTextFileTool(FileSystemTool):
 
     async def execute(self, call: ToolCall) -> ToolResult:
         self._validate_call(call)
-        result = self._service.read_text(
+        result = await asyncio.to_thread(
+            self._service.read_text,
             call.arguments["path"],
             encoding=call.arguments.get("encoding", "utf-8"),
         )
@@ -93,16 +95,21 @@ class ReadBinaryFileTool(FileSystemTool):
 
     async def execute(self, call: ToolCall) -> ToolResult:
         self._validate_call(call)
-        result = self._service.read_binary(call.arguments["path"])
+        result = await asyncio.to_thread(
+            self._service.read_binary,
+            call.arguments["path"],
+        )
+        content_base64 = await asyncio.to_thread(
+            base64.b64encode,
+            result.content,
+        )
         return ToolResult(
             call_id=call.call_id,
             tool_name=self.definition.name,
             success=True,
             output={
                 "path": str(result.path),
-                "content_base64": base64.b64encode(
-                    result.content
-                ).decode("ascii"),
+                "content_base64": content_base64.decode("ascii"),
                 "encoding": "base64",
                 "size_bytes": result.size_bytes,
             },
@@ -127,7 +134,10 @@ class ListDirectoryTool(FileSystemTool):
 
     async def execute(self, call: ToolCall) -> ToolResult:
         self._validate_call(call)
-        entries = self._service.list_directory(call.arguments["path"])
+        entries = await asyncio.to_thread(
+            self._service.list_directory,
+            call.arguments["path"],
+        )
         output = [
             {
                 "path": str(entry.path),
@@ -169,7 +179,10 @@ class GetFileMetadataTool(FileSystemTool):
 
     async def execute(self, call: ToolCall) -> ToolResult:
         self._validate_call(call)
-        result = self._service.get_metadata(call.arguments["path"])
+        result = await asyncio.to_thread(
+            self._service.get_metadata,
+            call.arguments["path"],
+        )
         return ToolResult(
             call_id=call.call_id,
             tool_name=self.definition.name,
@@ -213,7 +226,8 @@ class WriteTextFileTool(FileSystemTool):
 
     async def execute(self, call: ToolCall) -> ToolResult:
         self._validate_call(call)
-        result = self._service.write_text(
+        result = await asyncio.to_thread(
+            self._service.write_text,
             path=call.arguments["path"],
             content=call.arguments["content"],
             encoding=call.arguments.get("encoding", "utf-8"),
@@ -264,7 +278,8 @@ class WriteBinaryFileTool(FileSystemTool):
         self._validate_call(call)
 
         try:
-            content = base64.b64decode(
+            content = await asyncio.to_thread(
+                base64.b64decode,
                 call.arguments["content_base64"],
                 validate=True,
             )
@@ -276,7 +291,8 @@ class WriteBinaryFileTool(FileSystemTool):
                 error=f"Invalid Base64 content: {error}",
             )
 
-        result = self._service.write_binary(
+        result = await asyncio.to_thread(
+            self._service.write_binary,
             path=call.arguments["path"],
             content=content,
             overwrite=call.arguments.get("overwrite", False),
@@ -329,7 +345,8 @@ class CreateDirectoryTool(FileSystemTool):
     async def execute(self, call: ToolCall) -> ToolResult:
         self._validate_call(call)
 
-        path = self._service.create_directory(
+        path = await asyncio.to_thread(
+            self._service.create_directory,
             path=call.arguments["path"],
             parents=call.arguments.get("parents", False),
             exist_ok=call.arguments.get("exist_ok", False),
@@ -376,7 +393,10 @@ class DeleteFileTool(FileSystemTool):
     async def execute(self, call: ToolCall) -> ToolResult:
         self._validate_call(call)
 
-        deleted_path = self._service.delete(call.arguments["path"])
+        deleted_path = await asyncio.to_thread(
+            self._service.delete,
+            call.arguments["path"],
+        )
 
         return ToolResult(
             call_id=call.call_id,
@@ -419,8 +439,9 @@ class DeleteDirectoryTool(FileSystemTool):
     async def execute(self, call: ToolCall) -> ToolResult:
         self._validate_call(call)
 
-        deleted_path = self._service.delete_directory(
-            call.arguments["path"]
+        deleted_path = await asyncio.to_thread(
+            self._service.delete_directory,
+            call.arguments["path"],
         )
 
         return ToolResult(

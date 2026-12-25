@@ -1,8 +1,8 @@
-
 """Asynchronous SQLAlchemy database session management."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -61,6 +61,7 @@ class DatabaseSessionManager:
             autoflush=False,
         )
         self._initialized = False
+        self._lifecycle_lock = asyncio.Lock()
 
     @property
     def engine(self) -> AsyncEngine:
@@ -79,27 +80,38 @@ class DatabaseSessionManager:
 
     async def initialize(self) -> None:
         """Prepare the database directory and verify connectivity."""
-        if self._initialized:
-            return
+        async with self._lifecycle_lock:
+            if self._initialized:
+                return
 
-        self._config.database_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-
-        async with self._engine.connect() as connection:
-            if self._config.database_url.get_backend_name() == "sqlite":
-                result = await connection.exec_driver_sql(
-                    "PRAGMA foreign_keys"
+            try:
+                self._config.database_path.parent.mkdir(
+                    parents=True,
+                    exist_ok=True,
                 )
-                foreign_keys_enabled = result.scalar_one()
 
-                if foreign_keys_enabled != 1:
-                    raise RuntimeError(
-                        "SQLite foreign-key enforcement could not be enabled."
-                    )
+                async with self._engine.connect() as connection:
+                    if (
+                        self._config.database_url.get_backend_name()
+                        == "sqlite"
+                    ):
+                        result = await connection.exec_driver_sql(
+                            "PRAGMA foreign_keys"
+                        )
+                        foreign_keys_enabled = result.scalar_one()
 
-        self._initialized = True
+                        if foreign_keys_enabled != 1:
+                            raise RuntimeError(
+                                "SQLite foreign-key enforcement "
+                                "could not be enabled."
+                            )
+
+                self._initialized = True
+
+            except BaseException:
+                self._initialized = False
+                await self._engine.dispose()
+                raise
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[AsyncSession]:
@@ -108,15 +120,23 @@ class DatabaseSessionManager:
         Transactions are controlled explicitly by the caller.
         The session is always closed when the context exits.
         """
-        if not self._initialized:
-            raise RuntimeError(
-                "Database session manager has not been initialized."
-            )
+        async with self._lifecycle_lock:
+            if not self._initialized:
+                raise RuntimeError(
+                    "Database session manager has not been initialized."
+                )
 
-        async with self._session_factory() as database_session:
-            yield database_session
+            database_session = self._session_factory()
+
+        try:
+            async with database_session:
+                yield database_session
+        finally:
+            if database_session.is_active:
+                await database_session.close()
 
     async def dispose(self) -> None:
         """Dispose of the engine and release its resources."""
-        await self._engine.dispose()
-        self._initialized = False
+        async with self._lifecycle_lock:
+            await self._engine.dispose()
+            self._initialized = False
