@@ -1,5 +1,6 @@
 
 from datetime import datetime, timezone
+from math import inf, nan
 
 import pytest
 
@@ -128,6 +129,21 @@ def test_validator_rejects_non_positive_interval(validator):
     object.__setattr__(task, "interval_seconds", 0)
 
     with pytest.raises(ScheduleValidationError, match="greater than zero"):
+        validator.validate(task)
+
+
+@pytest.mark.parametrize("interval", [nan, inf, -inf])
+def test_validator_rejects_non_finite_interval(validator, interval):
+    task = ScheduledTask(
+        name="Health check",
+        action="health.check",
+        schedule_type=ScheduleType.INTERVAL,
+        run_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        interval_seconds=1,
+    )
+    object.__setattr__(task, "interval_seconds", interval)
+
+    with pytest.raises(ScheduleValidationError, match="finite"):
         validator.validate(task)
 
 

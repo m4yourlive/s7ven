@@ -1,6 +1,8 @@
 
 """Conversation and memory management package."""
 
+from typing import TYPE_CHECKING
+
 from seven.core.conversations.context_aware_personalizer import (
     ContextAwarePersonalizer,
 )
@@ -90,9 +92,6 @@ from seven.core.conversations.user_profile_contracts import (
 from seven.core.conversations.user_profile_extractor import (
     UserProfileExtractor,
 )
-from seven.core.conversations.user_profile_service import (
-    UserProfileService,
-)
 
 __all__ = [
     "ConversationService",
@@ -150,3 +149,17 @@ __all__ = [
     "ResponseStylePersonalizer",
     "ContextAwarePersonalizer",
 ]
+
+
+def __getattr__(name: str):
+    """Resolve selected exports lazily to avoid circular imports."""
+    if name == "UserProfileService":
+        from seven.core.conversations.user_profile_service import (
+            UserProfileService,
+        )
+
+        return UserProfileService
+
+    raise AttributeError(
+        f"module {__name__!r} has no attribute {name!r}"
+    )

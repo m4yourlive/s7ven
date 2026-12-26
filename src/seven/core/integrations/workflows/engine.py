@@ -181,7 +181,7 @@ class WorkflowEngine:
             )
 
     def _validate_budget_definition(self, workflow: Workflow) -> None:
-        """Validate workflow size and action permissions before execution."""
+        """Validate workflow size and optional action permissions."""
 
         if len(workflow.steps) > self._policy.max_steps:
             raise WorkflowBudgetExceededError(
@@ -191,18 +191,21 @@ class WorkflowEngine:
 
         allowed_actions = self._policy.allowed_actions
 
-        if allowed_actions is not None:
-            unauthorized = [
-                step.action
-                for step in workflow.steps
-                if step.action not in allowed_actions
-            ]
+        if allowed_actions is None:
+            return
 
-            if unauthorized:
-                actions = ", ".join(sorted(set(unauthorized)))
-                raise WorkflowExecutionError(
-                    f"Workflow contains unauthorized actions: {actions}."
-                )
+        unauthorized = [
+            step.action
+            for step in workflow.steps
+            if step.action not in allowed_actions
+        ]
+
+        if unauthorized:
+            unauthorized_actions = ", ".join(sorted(set(unauthorized)))
+            raise WorkflowExecutionError(
+                "Workflow contains actions that are not allowed: "
+                f"{unauthorized_actions}."
+            )
 
     def _check_duration(self, started_at: float) -> None:
         """Raise when the workflow duration budget has been exhausted."""

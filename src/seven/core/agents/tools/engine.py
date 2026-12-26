@@ -8,6 +8,7 @@ from uuid import UUID
 
 from seven.core.agents.tools.context import ToolExecutionContext
 from seven.core.agents.tools.events import (
+    ToolExecutionCancelled,
     ToolExecutionCompleted,
     ToolExecutionFailed,
     ToolExecutionStarted,
@@ -211,6 +212,20 @@ class ToolExecutionEngine:
                 ToolExecutionStatus.CANCELLED,
                 error="Tool execution was cancelled.",
             )
+            cancelled_result = self._failure_result(
+                call,
+                "Tool execution was cancelled.",
+                {
+                    **execution_metadata,
+                    "cancelled": True,
+                },
+            )
+            self._publish(
+                ToolExecutionCancelled(
+                    result=cancelled_result,
+                    execution_id=execution_id,
+                )
+            )
             raise
 
     async def _execute_call(
@@ -357,22 +372,41 @@ class ToolExecutionEngine:
         if not calls:
             return ()
 
-        semaphore = asyncio.Semaphore(self._max_concurrency)
+        batch = tuple(calls)
+        results: list[ToolResult | None] = [None] * len(batch)
+        next_index = 0
 
-        async def execute_one(call: ToolCall) -> ToolResult:
-            execution_context = ToolExecutionContext(
-                task_id=context.task_id if context else None,
-                metadata=context.metadata if context else {},
-            )
+        async def worker() -> None:
+            nonlocal next_index
 
-            async with semaphore:
-                return await self.execute(call, execution_context)
+            while next_index < len(batch):
+                index = next_index
+                next_index += 1
+                call = batch[index]
+                execution_context = ToolExecutionContext(
+                    task_id=context.task_id if context else None,
+                    metadata=context.metadata if context else {},
+                )
+                results[index] = await self.execute(
+                    call,
+                    execution_context,
+                )
 
-        results = await asyncio.gather(
-            *(execute_one(call) for call in calls)
-        )
+        workers = [
+            asyncio.create_task(worker(), name="tool-batch-worker")
+            for _ in range(min(self._max_concurrency, len(batch)))
+        ]
+        try:
+            await asyncio.gather(*workers)
+        except BaseException:
+            for task in workers:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
+            raise
 
-        return tuple(results)
+        # Every slot is assigned by exactly one worker before it exits.
+        return tuple(result for result in results if result is not None)
 
     @staticmethod
     def _context_metadata(

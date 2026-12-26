@@ -2,6 +2,7 @@
 """Tests for SQLite scheduled task persistence."""
 
 from datetime import UTC, datetime
+from threading import get_ident
 from uuid import uuid4
 
 import pytest
@@ -237,3 +238,18 @@ async def test_persistence_survives_reopening(tmp_path, task):
     assert restored == task
 
     await second_store.close()
+
+
+@pytest.mark.asyncio
+async def test_store_runs_sqlite_operations_off_event_loop_thread(store):
+    loop_thread = get_ident()
+    operation_threads = []
+
+    def fake_list_tasks():
+        operation_threads.append(get_ident())
+        return ()
+
+    store._list_tasks = fake_list_tasks
+
+    assert await store.list_tasks() == ()
+    assert operation_threads[0] != loop_thread

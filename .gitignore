@@ -1,45 +1,34 @@
+
+# Virtual environments
 .venv/
-.env
 
-__pychache/__
-*.pyc
-
-logs/*
-!logs/.gitkeep
-
-.vscode/
-
-.idea/
-
-dist/
-build/
-
-*.db
-
-.pytest_cache/
-
-.venv/
-.env
-
-__pychache/__
-*.pyc
-
-logs/*
-!logs/.gitkeep
-
-.vscode/
-
-.idea/
-
-dist/
-build/
-
-*.db
-
-.pytest_cache/
-
-.coverage
-
+# Environment and secrets
 .env
 .env.*
 !.env.example
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Logs
+logs/*
+!logs/.gitkeep
+
+# IDE
+.vscode/
+.idea/
+
+# Build artifacts
+dist/
+build/
+installer/*.exe
+
+# Local database
+*.db
+
+# Test artifacts
+.pytest_cache/
+.coverage
+reports/
+data/voice/tts-test.wav

@@ -1,7 +1,9 @@
+
 from __future__ import annotations
 
 import importlib
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -18,6 +20,9 @@ class FakeContainer:
     def __init__(self) -> None:
         self.runtime = FakeRuntimeManager()
         self.runtime_manager_calls = 0
+        self.user_data_deletion_service = MagicMock(
+            name="user_data_deletion_service"
+        )
 
     def runtime_manager(self) -> FakeRuntimeManager:
         self.runtime_manager_calls += 1

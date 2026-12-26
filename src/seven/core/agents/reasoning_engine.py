@@ -33,6 +33,10 @@ from seven.core.agents.reasoning_exceptions import (
 )
 from seven.core.agents.safety import SafetyDecision
 from seven.core.agents.safety_policy import SafetyPolicyEngine
+from seven.core.agents.tool_authorizer import (
+    ToolAuthorizationDeniedError,
+    ToolAuthorizer,
+)
 from seven.core.agents.tools.context import ToolExecutionContext
 from seven.core.agents.tools.engine import ToolExecutionEngine
 from seven.core.agents.tools.models import ToolCall, ToolResult
@@ -61,6 +65,8 @@ class ReasoningEngine:
         confirmation_manager: ConfirmationManager | None = None,
         execution_budget: ExecutionBudget | None = None,
         confirmation_timeout_seconds: float = 60.0,
+        *,
+        tool_authorizer: ToolAuthorizer | None = None,
     ) -> None:
         if not isinstance(ai_engine, AIEngine):
             raise TypeError("ai_engine must be an AIEngine instance.")
@@ -91,6 +97,24 @@ class ReasoningEngine:
         ):
             raise TypeError(
                 "safety_policy must be a SafetyPolicyEngine instance or None."
+            )
+
+        if tool_authorizer is not None and not isinstance(
+            tool_authorizer,
+            ToolAuthorizer,
+        ):
+            raise TypeError(
+                "tool_authorizer must be a ToolAuthorizer instance or None."
+            )
+
+        if (
+            safety_policy is not None
+            and tool_authorizer is not None
+            and tool_authorizer.policy_engine is not safety_policy
+        ):
+            raise ValueError(
+                "safety_policy and tool_authorizer must use the same "
+                "SafetyPolicyEngine instance."
             )
 
         if confirmation_manager is not None and not isinstance(
@@ -131,7 +155,13 @@ class ReasoningEngine:
         self._config = config or ReasoningConfig()
         self._system_prompt = system_prompt or self.DEFAULT_SYSTEM_PROMPT
 
-        self._safety_policy = safety_policy or SafetyPolicyEngine()
+        if tool_authorizer is not None:
+            self._tool_authorizer = tool_authorizer
+            self._safety_policy = tool_authorizer.policy_engine
+        else:
+            self._safety_policy = safety_policy or SafetyPolicyEngine()
+            self._tool_authorizer = ToolAuthorizer(self._safety_policy)
+
         self._confirmation_manager = (
             confirmation_manager or ConfirmationManager()
         )
@@ -168,6 +198,11 @@ class ReasoningEngine:
     def safety_policy(self) -> SafetyPolicyEngine:
         """Return the active safety policy engine."""
         return self._safety_policy
+
+    @property
+    def tool_authorizer(self) -> ToolAuthorizer:
+        """Return the centralized tool authorizer."""
+        return self._tool_authorizer
 
     @property
     def confirmation_manager(self) -> ConfirmationManager:
@@ -429,12 +464,14 @@ class ReasoningEngine:
                 f"Tool definition lookup failed: {error}",
             )
 
-        policy_result = self._safety_policy.evaluate(
-            definition,
-            context,
-        )
+        try:
+            policy_result = self._tool_authorizer.authorize(
+                definition,
+                context,
+            )
+        except ToolAuthorizationDeniedError as error:
+            policy_result = error.result
 
-        if policy_result.decision is SafetyDecision.DENY:
             return self._failure_result(
                 call,
                 f"Tool execution denied: {policy_result.reason}",
@@ -474,7 +511,7 @@ class ReasoningEngine:
                 return self._failure_result(
                     call,
                     (
-                        "This tool requires user confirmation."
+                        "This tool requires user confirmation. "
                         "Execution was not approved; action was not performed."
                     ),
                     {

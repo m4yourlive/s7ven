@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from seven.core.conversations.user_profile_contracts import (
@@ -53,10 +53,11 @@ class UserProfileRepository:
                 "Attribute must be a UserProfileAttribute."
             )
 
-        statement = select(UserProfileAttributeRecord).where(
-            UserProfileAttributeRecord.key == attribute.key
+        result = await self._session.execute(
+            select(UserProfileAttributeRecord).where(
+                UserProfileAttributeRecord.key == attribute.key
+            )
         )
-        result = await self._session.execute(statement)
         existing = result.scalar_one_or_none()
 
         values = {
@@ -68,12 +69,12 @@ class UserProfileRepository:
         if existing is not None:
             return await self._attributes.update(existing, values)
 
-        record = UserProfileAttributeRecord(
-            key=attribute.key,
-            **values,
+        return await self._attributes.add(
+            UserProfileAttributeRecord(
+                key=attribute.key,
+                **values,
+            )
         )
-
-        return await self._attributes.add(record)
 
     async def save_preference(
         self,
@@ -85,10 +86,11 @@ class UserProfileRepository:
                 "Preference must be a UserPreference."
             )
 
-        statement = select(UserPreferenceRecord).where(
-            UserPreferenceRecord.key == preference.key
+        result = await self._session.execute(
+            select(UserPreferenceRecord).where(
+                UserPreferenceRecord.key == preference.key
+            )
         )
-        result = await self._session.execute(statement)
         existing = result.scalar_one_or_none()
 
         values = {
@@ -100,12 +102,12 @@ class UserProfileRepository:
         if existing is not None:
             return await self._preferences.update(existing, values)
 
-        record = UserPreferenceRecord(
-            key=preference.key,
-            **values,
+        return await self._preferences.add(
+            UserPreferenceRecord(
+                key=preference.key,
+                **values,
+            )
         )
-
-        return await self._preferences.add(record)
 
     async def get_attribute(
         self,
@@ -114,10 +116,11 @@ class UserProfileRepository:
         """Retrieve one profile attribute by key."""
         self._validate_key(key)
 
-        statement = select(UserProfileAttributeRecord).where(
-            UserProfileAttributeRecord.key == key.strip().casefold()
+        result = await self._session.execute(
+            select(UserProfileAttributeRecord).where(
+                UserProfileAttributeRecord.key == key.strip().casefold()
+            )
         )
-        result = await self._session.execute(statement)
         record = result.scalar_one_or_none()
 
         if record is None:
@@ -132,10 +135,11 @@ class UserProfileRepository:
         """Retrieve one preference by key."""
         self._validate_key(key)
 
-        statement = select(UserPreferenceRecord).where(
-            UserPreferenceRecord.key == key.strip().casefold()
+        result = await self._session.execute(
+            select(UserPreferenceRecord).where(
+                UserPreferenceRecord.key == key.strip().casefold()
+            )
         )
-        result = await self._session.execute(statement)
         record = result.scalar_one_or_none()
 
         if record is None:
@@ -147,10 +151,11 @@ class UserProfileRepository:
         self,
     ) -> tuple[UserProfileAttribute, ...]:
         """Retrieve all profile attributes."""
-        statement = select(UserProfileAttributeRecord).order_by(
-            UserProfileAttributeRecord.key.asc()
+        result = await self._session.execute(
+            select(UserProfileAttributeRecord).order_by(
+                UserProfileAttributeRecord.key.asc()
+            )
         )
-        result = await self._session.execute(statement)
 
         return tuple(
             self._to_attribute(record)
@@ -161,10 +166,11 @@ class UserProfileRepository:
         self,
     ) -> tuple[UserPreference, ...]:
         """Retrieve all user preferences."""
-        statement = select(UserPreferenceRecord).order_by(
-            UserPreferenceRecord.key.asc()
+        result = await self._session.execute(
+            select(UserPreferenceRecord).order_by(
+                UserPreferenceRecord.key.asc()
+            )
         )
-        result = await self._session.execute(statement)
 
         return tuple(
             self._to_preference(record)
@@ -247,27 +253,26 @@ class UserProfileRepository:
 
     async def delete_profile(self) -> None:
         """Delete all profile attributes and preferences."""
-        attributes = await self._session.execute(
-            select(UserProfileAttributeRecord)
+        await self._session.execute(
+            delete(UserProfileAttributeRecord).execution_options(
+                synchronize_session="fetch"
+            )
         )
-        preferences = await self._session.execute(
-            select(UserPreferenceRecord)
+        await self._session.execute(
+            delete(UserPreferenceRecord).execution_options(
+                synchronize_session="fetch"
+            )
         )
-
-        for record in attributes.scalars().all():
-            await self._attributes.delete(record)
-
-        for record in preferences.scalars().all():
-            await self._preferences.delete(record)
 
     async def _get_attribute_record(
         self,
         key: str,
     ) -> UserProfileAttributeRecord | None:
-        statement = select(UserProfileAttributeRecord).where(
-            UserProfileAttributeRecord.key == key.strip().casefold()
+        result = await self._session.execute(
+            select(UserProfileAttributeRecord).where(
+                UserProfileAttributeRecord.key == key.strip().casefold()
+            )
         )
-        result = await self._session.execute(statement)
 
         return result.scalar_one_or_none()
 
@@ -275,10 +280,11 @@ class UserProfileRepository:
         self,
         key: str,
     ) -> UserPreferenceRecord | None:
-        statement = select(UserPreferenceRecord).where(
-            UserPreferenceRecord.key == key.strip().casefold()
+        result = await self._session.execute(
+            select(UserPreferenceRecord).where(
+                UserPreferenceRecord.key == key.strip().casefold()
+            )
         )
-        result = await self._session.execute(statement)
 
         return result.scalar_one_or_none()
 

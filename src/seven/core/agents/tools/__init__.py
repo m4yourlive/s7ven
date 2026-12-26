@@ -3,6 +3,7 @@
 from seven.core.agents.tools.context import ToolExecutionContext
 from seven.core.agents.tools.engine import ToolExecutionEngine
 from seven.core.agents.tools.events import (
+    ToolExecutionCancelled,
     ToolExecutionCompleted,
     ToolExecutionFailed,
     ToolExecutionStarted,
@@ -42,6 +43,7 @@ __all__ = [
     "ToolArgumentValidator",
     "ToolExecutionStarted",
     "ToolExecutionCompleted",
+    "ToolExecutionCancelled",
     "ToolExecutionFailed",
     "ToolExecutionTimedOut",
     "ToolError",

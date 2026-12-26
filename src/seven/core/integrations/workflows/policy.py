@@ -27,18 +27,30 @@ class WorkflowExecutionPolicy:
             or not math.isfinite(self.max_duration_seconds)
             or self.max_duration_seconds <= 0
         ):
-            raise ValueError("Maximum duration must be a positive finite number.")
+            raise ValueError(
+                "Maximum duration must be a positive finite number."
+            )
 
-        if self.allowed_actions is not None:
-            if not isinstance(self.allowed_actions, (set, frozenset)):
-                raise TypeError("Allowed actions must be a set or frozenset.")
+        if self.allowed_actions is None:
+            return
 
-            normalized_actions = frozenset(self.allowed_actions)
+        if not isinstance(self.allowed_actions, (set, frozenset)):
+            raise TypeError(
+                "Allowed actions must be a set or frozenset."
+            )
 
-            if any(
-                not isinstance(action, str) or not action.strip()
-                for action in normalized_actions
-            ):
-                raise ValueError("Allowed actions must contain non-empty strings.")
+        normalized_actions = frozenset(self.allowed_actions)
 
-            object.__setattr__(self, "allowed_actions", normalized_actions)
+        if any(
+            not isinstance(action, str) or not action.strip()
+            for action in normalized_actions
+        ):
+            raise ValueError(
+                "Allowed actions must contain non-empty strings."
+            )
+
+        object.__setattr__(
+            self,
+            "allowed_actions",
+            frozenset(action.strip() for action in normalized_actions),
+        )

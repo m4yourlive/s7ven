@@ -1,6 +1,8 @@
 
 """OpenAI implementation of voice providers."""
 
+import asyncio
+
 from openai import APIError, AsyncOpenAI
 
 from seven.core.voice.exceptions import (
@@ -42,13 +44,15 @@ class OpenAIVoiceProvider(SpeechToTextProvider, TextToSpeechProvider):
         self._transcription_model = transcription_model
         self._speech_model = speech_model
         self._closed = False
+        self._closing = False
+        self._close_lock = asyncio.Lock()
 
     async def transcribe(
         self,
         audio: AudioInput,
     ) -> TranscriptionResult:
         """Convert audio input into text."""
-        if self._closed:
+        if self._closed or self._closing:
             raise VoiceProviderUnavailableError(
                 "Voice provider is closed."
             )
@@ -78,7 +82,7 @@ class OpenAIVoiceProvider(SpeechToTextProvider, TextToSpeechProvider):
         request: SpeechRequest,
     ) -> bytes:
         """Convert text into audio data."""
-        if self._closed:
+        if self._closed or self._closing:
             raise VoiceProviderUnavailableError(
                 "Voice provider is closed."
             )
@@ -114,8 +118,16 @@ class OpenAIVoiceProvider(SpeechToTextProvider, TextToSpeechProvider):
 
     async def close(self) -> None:
         """Release OpenAI client resources."""
-        if self._closed:
-            return
+        async with self._close_lock:
+            if self._closed:
+                return
 
-        self._closed = True
-        await self._client.close()
+            self._closing = True
+            try:
+                await self._client.close()
+            except BaseException:
+                self._closing = False
+                raise
+            else:
+                self._closed = True
+                self._closing = False

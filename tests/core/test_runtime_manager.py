@@ -1,4 +1,8 @@
+
+import pytest
+
 from seven.core.events import EventBus
+from seven.core.integrations import IntegrationServiceManager
 from seven.core.runtime import (
     RuntimeManager,
     RuntimeStarted,
@@ -7,6 +11,7 @@ from seven.core.runtime import (
     RuntimeStopped,
     RuntimeStopping,
 )
+from seven.core.runtime.runtime_events import RuntimeFailed
 
 
 class FakeConfigManager:
@@ -19,6 +24,7 @@ class FakeConfigManager:
             raise RuntimeError("Configuration failed")
 
         self.is_loaded = True
+
 
 class FakeLogger:
     def __init__(self, fail: bool = False):
@@ -37,6 +43,7 @@ class FakeLogger:
     def get_logger(self, module: str):
         return FakeLog()
 
+
 class FakeLog:
     def success(self, message: str):
         pass
@@ -47,10 +54,64 @@ class FakeLog:
     def exception(self, message: str):
         pass
 
+
+class FakeIntegrationService:
+    def __init__(
+        self,
+        name: str,
+        fail_start: bool = False,
+        fail_stop: bool = False,
+    ):
+        self._name = name
+        self._running = False
+        self.fail_start = fail_start
+        self.fail_stop = fail_stop
+
+    @property
+    def name(self):
+        return self._name
+
+    @property
+    def is_running(self):
+        return self._running
+
+    def start(self):
+        if self.fail_start:
+            raise RuntimeError(f"{self.name} startup failed")
+
+        self._running = True
+
+    def stop(self):
+        if self.fail_stop:
+            raise RuntimeError(f"{self.name} shutdown failed")
+
+        self._running = False
+
+
+class FailingEventBus(EventBus):
+    def __init__(self, fail_event_type):
+        super().__init__()
+        self.fail_event_type = fail_event_type
+        self.failed_once = False
+
+    def publish(self, event):
+        if (
+            isinstance(event, self.fail_event_type)
+            and not self.failed_once
+        ):
+            self.failed_once = True
+            raise RuntimeError(
+                f"{type(event).__name__} publication failed"
+            )
+
+        return super().publish(event)
+
+
 def create_manager(
     config=None,
     logger=None,
     bus=None,
+    integration_manager=None,
 ):
     config = config or FakeConfigManager()
     logger = logger or FakeLogger()
@@ -60,15 +121,22 @@ def create_manager(
         config_manager=config,
         logger_service_provider=lambda: logger,
         event_bus_provider=lambda: bus,
+        integration_manager_provider=(
+            (lambda: integration_manager)
+            if integration_manager is not None
+            else None
+        ),
     )
 
     return manager, config, logger, bus
+
 
 def test_initial_state():
     manager, _, _, _ = create_manager()
 
     assert manager.state == RuntimeState.STOPPED
     assert manager.is_running is False
+
 
 def test_runtime_start():
     manager, config, logger, _ = create_manager()
@@ -81,6 +149,7 @@ def test_runtime_start():
     assert manager.state == RuntimeState.RUNNING
     assert manager.is_running
 
+
 def test_start_publishes_events():
     manager, _, _, bus = create_manager()
     received = []
@@ -89,7 +158,6 @@ def test_start_publishes_events():
         RuntimeStarting,
         lambda event: received.append("starting"),
     )
-
     bus.subscribe(
         RuntimeStarted,
         lambda event: received.append("started"),
@@ -99,6 +167,7 @@ def test_start_publishes_events():
 
     assert received == ["starting", "started"]
 
+
 def test_start_is_idempotent():
     manager, _, logger, _ = create_manager()
 
@@ -107,6 +176,7 @@ def test_start_is_idempotent():
 
     assert logger.is_running
     assert manager.state == RuntimeState.RUNNING
+
 
 def test_runtime_stop():
     manager, _, logger, bus = create_manager()
@@ -118,7 +188,6 @@ def test_runtime_stop():
         RuntimeStopping,
         lambda event: received.append("stopping"),
     )
-
     bus.subscribe(
         RuntimeStopped,
         lambda event: received.append("stopped"),
@@ -131,6 +200,7 @@ def test_runtime_stop():
     assert logger.is_running is False
     assert manager.state == RuntimeState.STOPPED
 
+
 def test_stop_is_idempotent():
     manager, _, _, _ = create_manager()
 
@@ -141,28 +211,123 @@ def test_stop_is_idempotent():
 
     assert manager.state == RuntimeState.STOPPED
 
+
 def test_config_failure():
     config = FakeConfigManager(fail=True)
     manager, _, logger, _ = create_manager(config=config)
 
-    try:
+    with pytest.raises(RuntimeError, match="Configuration failed"):
         manager.start()
-        assert False, "Expected startup failure"
-    except RuntimeError as exc:
-        assert str(exc) == "Configuration failed"
 
     assert manager.state == RuntimeState.FAILED
     assert logger.is_running is False
+
 
 def test_logger_failure():
     logger = FakeLogger(fail=True)
     manager, _, _, _ = create_manager(logger=logger)
 
-    try:
+    with pytest.raises(RuntimeError, match="Logger failed"):
         manager.start()
-        assert False, "Expected startup failure"
-    except RuntimeError as exc:
-        assert str(exc) == "Logger failed"
 
     assert manager.state == RuntimeState.FAILED
     assert logger.is_running is False
+
+
+def test_start_failure_preserves_active_integration_manager():
+    service = FakeIntegrationService(
+        "filesystem",
+        fail_stop=True,
+    )
+    failed_service = FakeIntegrationService(
+        "processes",
+        fail_start=True,
+    )
+    integration_manager = IntegrationServiceManager(
+        [service, failed_service]
+    )
+
+    manager, _, logger, _ = create_manager(
+        integration_manager=integration_manager,
+    )
+
+    with pytest.raises(ExceptionGroup):
+        manager.start()
+
+    assert manager.state == RuntimeState.FAILED
+    assert logger.is_running is False
+    assert integration_manager.is_running is True
+
+    service.fail_stop = False
+
+    assert manager.stop() is True
+    assert integration_manager.is_running is False
+    assert manager.state == RuntimeState.STOPPED
+
+
+def test_start_failure_event_does_not_skip_cleanup():
+    logger = FakeLogger()
+    bus = FailingEventBus(RuntimeFailed)
+
+    integration_manager = IntegrationServiceManager(
+        [
+            FakeIntegrationService(
+                "filesystem",
+                fail_start=True,
+            )
+        ]
+    )
+
+    manager, _, _, _ = create_manager(
+        logger=logger,
+        bus=bus,
+        integration_manager=integration_manager,
+    )
+
+    with pytest.raises(ExceptionGroup):
+        manager.start()
+
+    assert logger.is_running is False
+    assert manager.state == RuntimeState.FAILED
+    assert integration_manager.is_running is False
+
+def test_stopping_event_failure_does_not_skip_cleanup():
+    bus = FailingEventBus(RuntimeStopping)
+    manager, _, logger, _ = create_manager(bus=bus)
+
+    manager.start()
+
+    with pytest.raises(ExceptionGroup):
+        manager.stop()
+
+    assert logger.is_running is False
+    assert manager.state == RuntimeState.FAILED
+
+    assert manager.stop() is True
+    assert manager.state == RuntimeState.STOPPED
+
+
+def test_integration_shutdown_failure_can_be_retried():
+    service = FakeIntegrationService(
+        "filesystem",
+        fail_stop=True,
+    )
+    integration_manager = IntegrationServiceManager([service])
+
+    manager, _, logger, _ = create_manager(
+        integration_manager=integration_manager,
+    )
+    manager.start()
+
+    with pytest.raises(ExceptionGroup):
+        manager.stop()
+
+    assert integration_manager.is_running is True
+    assert logger.is_running is False
+    assert manager.state == RuntimeState.FAILED
+
+    service.fail_stop = False
+
+    assert manager.stop() is True
+    assert manager.state == RuntimeState.STOPPED
+    assert integration_manager.is_running is False

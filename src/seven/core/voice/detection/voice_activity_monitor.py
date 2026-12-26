@@ -12,7 +12,11 @@ class VoiceActivityMonitor:
         detector: VoiceActivityDetector,
         silence_duration_ms: int = 600,
     ) -> None:
-        if silence_duration_ms <= 0:
+        if (
+            isinstance(silence_duration_ms, bool)
+            or not isinstance(silence_duration_ms, int)
+            or silence_duration_ms <= 0
+        ):
             raise ValueError("Silence duration must be positive.")
 
         self._detector = detector
@@ -22,6 +26,9 @@ class VoiceActivityMonitor:
 
     def process(self, frame: PCMFrame) -> bool:
         """Process a frame and report whether speech is currently active."""
+        if not isinstance(frame, PCMFrame):
+            raise TypeError("frame must be a PCMFrame instance.")
+
         is_speech = self._detector.is_speech(frame)
 
         if is_speech:

@@ -126,7 +126,9 @@ def test_python_bridge_is_preserved() -> None:
     assert "window.pywebview?.api" in js
     assert "api.ping()" in js
     assert "api.get_app_info()" in js
-    assert "window.pywebview.api.send_message(" in js
+    assert "function getBridgeAPI()" in js
+    assert "return window.pywebview?.api || null;" in js
+    assert "api.send_message(" in js
 
 
 def test_navigation_is_preserved() -> None:

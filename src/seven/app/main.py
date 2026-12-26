@@ -1,65 +1,84 @@
+
 """S7VEN desktop application entry point."""
 
 import sys
 
-from seven.core.di.container import SevenContainer
+from seven.core.di.container import SevenContainer, shutdown_container
 from seven.gui import WebViewApplication
+from seven.gui.async_runner import AsyncLoopRunner
 from seven.gui.bridge import FrontendBridge
+from seven.core.config.bootstrap import initialize_user_environment
 
 
 def main() -> int:
-    """Initialize and run S7VEN."""
+    """Initialize and run the S7VEN desktop application."""
+    initialize_user_environment()
+
     container = SevenContainer()
-    runtime_manager = container.runtime_manager()
-
-    ai_pipeline = getattr(container, "ai_pipeline", None)
-    database_session_manager = getattr(
-        container,
-        "database_session_manager",
-        None,
-    )
-
-    bridge = FrontendBridge(
-        voice_assistant_provider=getattr(
-            container,
-            "voice_assistant",
-            None,
-        ),
-        voice_config_provider=lambda: container.config_manager().config.voice,
-        ai_pipeline_provider=(
-            ai_pipeline.provider
-            if ai_pipeline is not None
-            else None
-        ),
-        database_session_manager_provider=database_session_manager,
-    )
+    async_runner = AsyncLoopRunner()
+    runner_started = False
 
     try:
-        application = WebViewApplication(
-            runtime_manager=runtime_manager,
-            bridge=bridge,
+        async_runner.start()
+        runner_started = True
+
+        runtime_manager = container.runtime_manager()
+
+        bridge = FrontendBridge(
+            voice_assistant_provider=lambda: container.voice_assistant(),
+            voice_config_provider=lambda: container.config_manager().config.voice,
+            ai_pipeline_provider=lambda: container.ai_pipeline(),
+            database_session_manager_provider=lambda: (
+                container.database_session_manager()
+            ),
+            confirmation_manager_provider=lambda: (
+                container.confirmation_manager()
+            ),
+            async_runner_provider=lambda: async_runner,
+            user_data_deletion_service_provider=(
+                container.user_data_deletion_service
+            ),
+            config_manager_provider=lambda: container.config_manager(),
         )
-    except TypeError as exc:
-        if "bridge" not in str(exc):
-            raise
 
-        application = WebViewApplication(
-            runtime_manager=runtime_manager,
+        try:
+            application = WebViewApplication(
+                runtime_manager=runtime_manager,
+                bridge=bridge,
+            )
+        except TypeError as exc:
+            if "bridge" not in str(exc):
+                raise
+
+            application = WebViewApplication(
+                runtime_manager=runtime_manager,
+            )
+            application.bridge = bridge
+
+        create_tray_controller = getattr(
+            application,
+            "create_tray_controller",
+            None,
         )
-        application.bridge = bridge
 
-    create_tray_controller = getattr(
-        application,
-        "create_tray_controller",
-        None,
-    )
+        if callable(create_tray_controller):
+            create_tray_controller()
 
-    if callable(create_tray_controller):
-        create_tray_controller()
+        application.run()
 
-    application.run()
+        return 0
 
-    return 0
+    finally:
+        try:
+            if runner_started:
+                shutdown_container(
+                    container,
+                    async_runner=async_runner,
+                    stop_runtime=False,
+                )
+        finally:
+            if runner_started:
+                async_runner.stop()
 
 
 if __name__ == "__main__":

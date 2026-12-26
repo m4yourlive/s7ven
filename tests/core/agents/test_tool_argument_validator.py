@@ -286,3 +286,106 @@ def test_rejects_unsupported_schema_type(validator):
                 },
             },
         )
+
+def test_rejects_non_finite_numbers(validator):
+    import math
+
+    for value in (math.nan, math.inf, -math.inf):
+        with pytest.raises(ToolArgumentValidationError):
+            validator.validate(
+                arguments={"value": value},
+                schema={
+                    "type": "object",
+                    "properties": {
+                        "value": {"type": "number"},
+                    },
+                },
+            )
+
+def test_rejects_invalid_enum_schema(validator):
+    with pytest.raises(ToolArgumentValidationError, match="enum"):
+        validator.validate(
+            arguments={"mode": "safe"},
+            schema={
+                "type": "object",
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": "safe",
+                    },
+                },
+            },
+        )
+
+def test_rejects_invalid_additional_properties_schema(validator):
+    with pytest.raises(ToolArgumentValidationError):
+        validator.validate(
+            arguments={"value": "test"},
+            schema={
+                "type": "object",
+                "additionalProperties": "false",
+            },
+        )
+
+def test_rejects_none_property_schema(validator):
+    with pytest.raises(ToolArgumentValidationError, match="must be a mapping"):
+        validator.validate(
+            arguments={"value": "test"},
+            schema={
+                "type": "object",
+                "properties": {"value": None},
+            },
+        )
+
+def test_rejects_invalid_string_length_schema(validator):
+    with pytest.raises(ToolArgumentValidationError):
+        validator.validate(
+            arguments={"value": "test"},
+            schema={
+                "type": "object",
+                "properties": {
+                    "value": {
+                        "type": "string",
+                        "minLength": -1,
+                    },
+                },
+            },
+        )
+
+def test_rejects_invalid_array_bounds_schema(validator):
+    with pytest.raises(ToolArgumentValidationError):
+        validator.validate(
+            arguments={"values": []},
+            schema={
+                "type": "object",
+                "properties": {
+                    "values": {
+                        "type": "array",
+                        "minItems": True,
+                    },
+                },
+            },
+        )
+
+def test_rejects_inverted_numeric_bounds(validator):
+    with pytest.raises(ToolArgumentValidationError):
+        validator.validate(
+            arguments={"value": 5},
+            schema={
+                "type": "object",
+                "properties": {
+                    "value": {
+                        "type": "number",
+                        "minimum": 10,
+                        "maximum": 1,
+                    },
+                },
+            },
+        )
+
+def test_rejects_non_string_argument_keys(validator):
+    with pytest.raises(ToolArgumentValidationError):
+        validator.validate(
+            arguments={1: "invalid"},
+            schema={"type": "object"},
+        )

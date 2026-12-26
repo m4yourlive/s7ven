@@ -13,6 +13,10 @@ if TYPE_CHECKING:
     from seven.core.runtime.runtime_manager import RuntimeManager
     from seven.gui.tray import TrayController
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 class WebViewApplication:
     """Manage the WebView application and runtime lifecycle."""
 
@@ -34,6 +38,7 @@ class WebViewApplication:
         self._closed = False
         self._runtime_started_by_app = False
         self._exit_requested = False
+        self._window_icon: Any | None = None
 
     @property
     def window(self) -> Any | None:
@@ -108,14 +113,33 @@ class WebViewApplication:
 
         closing_event = getattr(events, "closing", None)
 
-        if closing_event is None:
-            return
+        if closing_event is not None:
+            add_handler = getattr(
+                type(closing_event),
+                "__iadd__",
+                None,
+            )
 
-        add_handler = getattr(type(closing_event), "__iadd__", None)
+            if callable(add_handler):
+                add_handler(
+                    closing_event,
+                    self._on_window_closing,
+                )
 
-        if callable(add_handler):
-            add_handler(closing_event, self._on_window_closing)
+        before_show_event = getattr(events, "before_show", None)
 
+        if before_show_event is not None:
+            add_handler = getattr(
+                type(before_show_event),
+                "__iadd__",
+                None,
+            )
+
+            if callable(add_handler):
+                add_handler(
+                    before_show_event,
+                    self._on_webview_before_show,
+                )
 
     def create_window(
         self,
@@ -243,3 +267,101 @@ class WebViewApplication:
             self._window.destroy()
 
         self._closed = True
+
+    def _on_webview_before_show(self, *_args: Any) -> None:
+        """Inspect the native WebView backend."""
+        print("[S7VEN DEBUG] before_show fired")
+
+        if self._window is None:
+            print("[S7VEN DEBUG] Window is None")
+            return
+
+        native = getattr(self._window, "native", None)
+        print("[S7VEN DEBUG] Native:", type(native))
+        self._set_native_window_icon(native)
+
+        webview_control = getattr(native, "webview", None)
+        print("[S7VEN DEBUG] WebView:", type(webview_control))
+
+        webview_control.CoreWebView2InitializationCompleted += (
+            self._on_webview2_initialized
+        )
+
+        if webview_control is not None:
+            print(
+                "[S7VEN DEBUG] Initialization event:",
+                hasattr(webview_control, "CoreWebView2InitializationCompleted"),
+            )
+            print(
+                "[S7VEN DEBUG] CoreWebView2 already initialized:",
+                native.webview.CoreWebView2 is not None,
+            )
+
+    def _on_webview2_initialized(
+        self,
+        sender: Any,
+        args: Any,
+    ) -> None:
+        """Attach and verify the WebView2 permission handler."""
+        print("[S7VEN DEBUG] WebView2 initialization event fired")
+        print("[S7VEN DEBUG] Initialization success:", args.IsSuccess)
+
+        if not args.IsSuccess:
+            print("[S7VEN DEBUG] WebView2 initialization failed")
+            return
+
+        core_webview = sender.CoreWebView2
+
+        if core_webview is None:
+            print("[S7VEN DEBUG] CoreWebView2 is unavailable")
+            return
+
+        print("[S7VEN DEBUG] CoreWebView2:", type(core_webview))
+
+        core_webview.PermissionRequested += (
+            self._on_webview2_permission_requested
+        )
+
+        print("[S7VEN DEBUG] PermissionRequested handler attached")
+
+    def _on_webview2_permission_requested(
+        self,
+        sender: Any,
+        args: Any,
+    ) -> None:
+        """Log WebView2 permission requests."""
+        logger.info(
+            "WebView2 permission requested: %s",
+            args.PermissionKind,
+        )
+
+
+    def _set_native_window_icon(self, native: Any) -> None:
+        """Set the native Windows application icon."""
+        if native is None:
+            logger.warning("Native application window is unavailable.")
+            return
+
+        icon_path = (
+            Path(__file__).resolve().parent
+            / "frontend"
+            / "assets"
+            / "icons"
+            / "s7ven-icon.ico"
+        )
+
+        if not icon_path.is_file():
+            logger.warning("Application icon not found: %s", icon_path)
+            return
+
+        try:
+            from System.Drawing import Icon
+
+            self._window_icon = Icon(str(icon_path))
+            native.Icon = self._window_icon
+            native.ShowIcon = True
+
+            logger.info("Application icon loaded: %s", icon_path)
+
+        except Exception:
+            logger.exception("Failed to set application icon.")

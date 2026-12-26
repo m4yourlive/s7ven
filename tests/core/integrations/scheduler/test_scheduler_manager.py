@@ -291,3 +291,47 @@ async def test_shutdown_cancels_active_execution(
 
     with pytest.raises(asyncio.CancelledError):
         await execution
+
+
+@pytest.mark.asyncio
+async def test_start_waits_for_previous_shutdown_to_finish(
+    manager,
+    engine,
+    store,
+    task,
+):
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_execute(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return ScheduledExecution(
+            schedule_id=task.schedule_id,
+            scheduled_for=task.run_at,
+            status=ScheduledTaskStatus.COMPLETED,
+        )
+
+    engine.execute.side_effect = slow_execute
+    await manager.start()
+    await manager.register(task)
+
+    execution = asyncio.create_task(manager.execute(task.schedule_id))
+    await started.wait()
+
+    shutdown = asyncio.create_task(manager.shutdown(cancel_running=False))
+    while manager.is_running:
+        await asyncio.sleep(0)
+
+    restart = asyncio.create_task(manager.start())
+    await asyncio.sleep(0)
+
+    assert not restart.done()
+
+    release.set()
+    await execution
+    await shutdown
+    await restart
+
+    assert manager.is_running is True
+    assert manager._active_executions == set()

@@ -24,6 +24,8 @@ class VoicePipeline:
         self._stt_provider = stt_provider
         self._tts_provider = tts_provider
         self._closed = False
+        self._stt_closed = False
+        self._tts_closed = stt_provider is tts_provider
 
     async def transcribe(
         self,
@@ -47,14 +49,35 @@ class VoicePipeline:
 
     async def close(self) -> None:
         """Release voice provider resources."""
-        if self._closed:
+        if self._stt_closed and self._tts_closed:
             return
 
         self._closed = True
-        await self._stt_provider.close()
+        errors = []
 
-        if self._tts_provider is not self._stt_provider:
-            await self._tts_provider.close()
+        if not self._stt_closed:
+            try:
+                await self._stt_provider.close()
+            except Exception as error:
+                errors.append(error)
+            else:
+                self._stt_closed = True
+
+        if not self._tts_closed:
+            try:
+                await self._tts_provider.close()
+            except Exception as error:
+                errors.append(error)
+            else:
+                self._tts_closed = True
+
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            raise ExceptionGroup(
+                "One or more voice providers failed to close.",
+                errors,
+            )
 
     def _ensure_open(self) -> None:
         if self._closed:

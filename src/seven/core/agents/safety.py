@@ -1,4 +1,3 @@
-
 """Safety domain models for autonomous agent execution."""
 
 from dataclasses import dataclass
@@ -66,7 +65,7 @@ class SafetyPolicyResult:
         if self.task_id is not None and not isinstance(self.task_id, UUID):
             raise TypeError("task_id must be a UUID or None.")
 
-        metadata = self.metadata or {}
+        metadata = {} if self.metadata is None else self.metadata
 
         if not isinstance(metadata, Mapping):
             raise TypeError("metadata must be a mapping.")

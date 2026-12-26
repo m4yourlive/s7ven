@@ -105,12 +105,24 @@ class AIConfig(StrictConfigModel):
 
         return normalized
 
+
 class VoiceConfig(StrictConfigModel):
     """Configure voice interaction behavior."""
 
     enabled: bool = True
     input_enabled: bool = True
     output_enabled: bool = True
+
+    stt_provider: str = "faster_whisper"
+    stt_model: str = "base"
+    stt_device: str = "cpu"
+    stt_compute_type: str = "int8"
+
+    tts_provider: str = "piper"
+    tts_model_path: str = (
+        "data/voice/models/en_US-lessac-medium.onnx"
+    )
+    tts_length_scale: float = Field(default=1.0, gt=0)
 
     speech_rate: int = Field(default=175, ge=80, le=300)
     speech_voice: str = "alloy"

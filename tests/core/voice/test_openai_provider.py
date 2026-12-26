@@ -87,6 +87,21 @@ async def test_close_is_idempotent(provider, mock_client):
 
 
 @pytest.mark.asyncio
+async def test_close_can_be_retried_after_client_close_fails(
+    provider,
+    mock_client,
+):
+    mock_client.close.side_effect = [RuntimeError("Temporary failure"), None]
+
+    with pytest.raises(RuntimeError, match="Temporary failure"):
+        await provider.close()
+
+    await provider.close()
+
+    assert mock_client.close.await_count == 2
+
+
+@pytest.mark.asyncio
 async def test_transcribe_after_close_raises_error(provider):
     from seven.core.voice.exceptions import VoiceProviderUnavailableError
 

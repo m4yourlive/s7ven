@@ -1,8 +1,10 @@
+
 """Tests for asynchronous database session management."""
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import String, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
 from seven.core.database import (
@@ -38,9 +40,7 @@ async def session_manager(database_config):
     await manager.initialize()
 
     async with manager.engine.begin() as connection:
-        await connection.run_sync(
-            Base.metadata.create_all,
-        )
+        await connection.run_sync(Base.metadata.create_all)
 
     yield manager
 
@@ -196,3 +196,49 @@ async def test_manager_can_reinitialize_after_dispose(
             assert session.is_active is True
     finally:
         await manager.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_foreign_keys_are_enabled(
+    session_manager,
+) -> None:
+    async with session_manager.engine.connect() as connection:
+        result = await connection.exec_driver_sql(
+            "PRAGMA foreign_keys"
+        )
+
+        assert result.scalar_one() == 1
+
+
+@pytest.mark.asyncio
+async def test_sqlite_enforces_foreign_key_constraints(
+    session_manager,
+) -> None:
+    async with session_manager.engine.begin() as connection:
+        await connection.exec_driver_sql(
+            """
+            CREATE TABLE fk_test_parent (
+                id INTEGER PRIMARY KEY
+            )
+            """
+        )
+
+        await connection.exec_driver_sql(
+            """
+            CREATE TABLE fk_test_child (
+                id INTEGER PRIMARY KEY,
+                parent_id INTEGER NOT NULL,
+                FOREIGN KEY (parent_id)
+                    REFERENCES fk_test_parent(id)
+                    ON DELETE CASCADE
+            )
+            """
+        )
+
+        with pytest.raises(IntegrityError):
+            await connection.exec_driver_sql(
+                """
+                INSERT INTO fk_test_child (id, parent_id)
+                VALUES (1, 999)
+                """
+            )

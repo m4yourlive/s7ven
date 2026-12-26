@@ -8,6 +8,7 @@ from seven.core.agents.tools import (
     Tool,
     ToolCall,
     ToolDefinition,
+    ToolExecutionCancelled,
     ToolExecutionCompleted,
     ToolExecutionEngine,
     ToolExecutionFailed,
@@ -71,6 +72,29 @@ class SlowTool(Tool):
             success=True,
         )
 
+
+class CancellableTool(Tool):
+    """Tool that remains active until its execution is cancelled."""
+
+    def __init__(self):
+        self.started = asyncio.Event()
+
+    @property
+    def definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            name="cancellable_tool",
+            description="A cancellable test tool.",
+            timeout_seconds=5,
+        )
+
+    async def execute(self, call: ToolCall) -> ToolResult:
+        self.started.set()
+        await asyncio.Event().wait()
+        return ToolResult(
+            call_id=call.call_id,
+            tool_name=self.definition.name,
+            success=True,
+        )
 
 def create_engine(tool: Tool, event_bus: EventBus):
     registry = ToolRegistry()
@@ -277,3 +301,52 @@ async def test_subscriber_failure_does_not_break_tool_execution():
     )
 
     assert result.success is True
+
+
+@pytest.mark.asyncio
+async def test_engine_publishes_cancelled_event_and_finishes_tracking():
+    event_bus = EventBus()
+    events = []
+    tool = CancellableTool()
+    engine = create_engine(tool, event_bus)
+    event_bus.subscribe(ToolExecutionCancelled, events.append)
+    call = ToolCall(tool_name="cancellable_tool")
+
+    task = asyncio.create_task(engine.execute(call))
+    await tool.started.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert len(events) == 1
+    assert events[0].result.call_id == call.call_id
+    assert events[0].result.metadata["cancelled"] is True
+    record = engine.tracker.get_record(events[0].execution_id)
+    assert record is not None
+    assert record.status.value == "cancelled"
+    assert record.completed_at is not None
+    assert engine.metrics.active == 0
+
+
+@pytest.mark.asyncio
+async def test_cancelled_event_subscriber_failure_does_not_mask_cancellation():
+    event_bus = EventBus()
+    tool = CancellableTool()
+    engine = create_engine(tool, event_bus)
+
+    def failing_subscriber(event):
+        raise RuntimeError("Terminal subscriber failed.")
+
+    event_bus.subscribe(ToolExecutionCancelled, failing_subscriber)
+    task = asyncio.create_task(
+        engine.execute(ToolCall(tool_name="cancellable_tool"))
+    )
+    await tool.started.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert engine.metrics.cancelled == 1
+    assert engine.metrics.active == 0

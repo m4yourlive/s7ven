@@ -203,3 +203,35 @@ def test_safety_policy_rejects_invalid_context():
             create_definition(),
             object(),
         )
+
+def test_safety_policy_result_rejects_empty_invalid_metadata():
+    with pytest.raises(TypeError):
+        SafetyPolicyResult(
+            decision=SafetyDecision.ALLOW,
+            tool_name="test_tool",
+            reason="Allowed.",
+            metadata=[],
+        )
+
+
+def test_confirmation_requirement_uses_effective_permission_reason():
+    permissions = ToolPermissionSet(
+        permissions=(
+            ToolPermission(
+                tool_name="test_tool",
+                level=PermissionLevel.ALLOWED,
+                reason="Explicitly permitted.",
+            ),
+        )
+    )
+    engine = SafetyPolicyEngine(permissions=permissions)
+
+    result = engine.evaluate(
+        create_definition(requires_confirmation=True)
+    )
+
+    assert result.decision is SafetyDecision.REQUIRE_APPROVAL
+    assert result.reason == (
+        "User approval is required before tool execution."
+    )
+    assert result.metadata["permission_level"] == "requires_approval"

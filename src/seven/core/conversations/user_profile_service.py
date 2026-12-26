@@ -90,3 +90,7 @@ class UserProfileService:
             raise TypeError("Update must be a PreferenceUpdate.")
 
         return await self._repository.apply_preference_update(update)
+
+    async def delete_profile(self) -> None:
+        """Delete all persisted profile attributes and preferences."""
+        await self._repository.delete_profile()

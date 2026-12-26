@@ -1,4 +1,3 @@
-
 """Safety policy evaluation for autonomous agent tools."""
 
 from seven.core.agents.safety import (
@@ -64,29 +63,35 @@ class SafetyPolicyEngine:
 
         permission = self._permissions.get(definition.name)
 
-        level = (
+        configured_level = (
             permission.level
             if permission is not None
             else self._default_permission
         )
 
+        effective_level = configured_level
+
         if definition.requires_confirmation:
-            level = self._restrict_permission(
-                level,
+            effective_level = self._restrict_permission(
+                effective_level,
                 PermissionLevel.REQUIRES_APPROVAL,
             )
 
         reason = (
             permission.reason
-            if permission is not None and permission.reason
-            else self._default_reason(level)
+            if (
+                permission is not None
+                and permission.reason
+                and effective_level is configured_level
+            )
+            else self._default_reason(effective_level)
         )
 
         decision = {
             PermissionLevel.ALLOWED: SafetyDecision.ALLOW,
             PermissionLevel.REQUIRES_APPROVAL: SafetyDecision.REQUIRE_APPROVAL,
             PermissionLevel.DENIED: SafetyDecision.DENY,
-        }[level]
+        }[effective_level]
 
         return SafetyPolicyResult(
             decision=decision,
@@ -94,7 +99,7 @@ class SafetyPolicyEngine:
             reason=reason,
             task_id=context.task_id if context is not None else None,
             metadata={
-                "permission_level": level.value,
+                "permission_level": effective_level.value,
                 "requires_confirmation": definition.requires_confirmation,
             },
         )

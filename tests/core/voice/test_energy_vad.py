@@ -1,6 +1,7 @@
 """Tests for energy-based voice activity detection."""
 
 import struct
+from math import inf, nan
 
 import pytest
 
@@ -35,6 +36,22 @@ def test_detects_silence(detector):
 def test_rejects_invalid_threshold():
     with pytest.raises(ValueError, match="Threshold must be positive"):
         EnergyVoiceActivityDetector(threshold=0)
+
+
+@pytest.mark.parametrize("threshold", [nan, inf, -inf])
+def test_rejects_non_finite_threshold(threshold):
+    with pytest.raises(ValueError, match="Threshold must be positive"):
+        EnergyVoiceActivityDetector(threshold=threshold)
+
+
+def test_rejects_non_numeric_threshold():
+    with pytest.raises(TypeError, match="Threshold must be a number"):
+        EnergyVoiceActivityDetector(threshold="500")
+
+
+def test_rejects_non_pcm_frame(detector):
+    with pytest.raises(TypeError, match="PCMFrame"):
+        detector.is_speech(b"not a frame")
 
 
 def test_reset_does_not_raise(detector):

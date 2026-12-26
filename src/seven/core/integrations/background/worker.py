@@ -57,6 +57,8 @@ class BackgroundWorkerPool:
         self._started = False
         self._stopping = False
         self._state_lock = asyncio.Lock()
+        self._stop_lock = asyncio.Lock()
+        self._state_changed = asyncio.Event()
 
     @property
     def worker_count(self) -> int:
@@ -90,14 +92,18 @@ class BackgroundWorkerPool:
                 for index in range(self._worker_count)
             ]
             self._started = True
+            self._state_changed.set()
 
     async def submit(self, task: BackgroundTask) -> UUID:
         """Submit a task to the shared queue."""
 
-        if self._stopping:
-            raise BackgroundTaskError("Worker pool is stopping.")
+        async with self._state_lock:
+            if self._stopping:
+                raise BackgroundTaskError("Worker pool is stopping.")
 
-        return await self._queue.submit(task)
+            task_id = await self._queue.submit(task)
+            self._state_changed.set()
+            return task_id
 
     async def cancel_task(self, task_id: UUID) -> bool:
         """Cancel a queued or currently running task."""
@@ -110,16 +116,8 @@ class BackgroundWorkerPool:
         if running is not None and not running.done():
             running.cancel()
             await asyncio.gather(running, return_exceptions=True)
+            self._state_changed.set()
             return True
-
-        queued_tasks = await self._queue.snapshot()
-        queued_task = next(
-            (task for task in queued_tasks if task.task_id == task_id),
-            None,
-        )
-
-        if queued_task is None:
-            return False
 
         removed = await self._queue.remove(task_id)
 
@@ -136,16 +134,19 @@ class BackgroundWorkerPool:
                 finished_at=now,
             )
         )
+        self._state_changed.set()
         return True
 
     async def wait_until_idle(self) -> None:
         """Wait until queued and active tasks have finished."""
 
         while True:
-            await asyncio.sleep(0)
+            self._state_changed.clear()
 
             if self._queue.is_empty and self.active_task_count == 0:
                 return
+
+            await self._state_changed.wait()
 
     async def stop(self, cancel_running: bool = False) -> None:
         """Stop workers gracefully or cancel active executions."""
@@ -153,18 +154,22 @@ class BackgroundWorkerPool:
         if not isinstance(cancel_running, bool):
             raise TypeError("cancel_running must be a boolean.")
 
-        async with self._state_lock:
-            if not self._started:
-                return
+        async with self._stop_lock:
+            async with self._state_lock:
+                if not self._started:
+                    return
 
-            self._stopping = True
+                self._stopping = True
+                self._state_changed.set()
 
             if cancel_running:
-                for execution in tuple(self._running_tasks.values()):
+                executions = tuple(self._running_tasks.values())
+
+                for execution in executions:
                     execution.cancel()
 
                 await asyncio.gather(
-                    *tuple(self._running_tasks.values()),
+                    *executions,
                     return_exceptions=True,
                 )
             else:
@@ -177,9 +182,12 @@ class BackgroundWorkerPool:
 
             await asyncio.gather(*workers, return_exceptions=True)
 
-            self._workers.clear()
-            self._running_tasks.clear()
-            self._started = False
+            async with self._state_lock:
+                self._workers.clear()
+                self._running_tasks.clear()
+                self._started = False
+                self._stopping = False
+                self._state_changed.set()
 
     async def _worker_loop(self) -> None:
         """Continuously retrieve and execute queued tasks."""
@@ -199,6 +207,7 @@ class BackgroundWorkerPool:
                 name=f"seven-background-task-{task.task_id}",
             )
             self._running_tasks[task.task_id] = execution
+            self._state_changed.set()
 
             try:
                 await execution
@@ -215,15 +224,52 @@ class BackgroundWorkerPool:
                     )
                     raise
 
-                await self._notify_cancelled(task)
+                try:
+                    await self._notify_cancelled(task)
+                except Exception:
+                    pass
+            except Exception as exc:
+                now = datetime.now(timezone.utc)
+                message = str(exc).strip() or type(exc).__name__
+
+                try:
+                    await self._notify_result(
+                        BackgroundTaskResult(
+                            task_id=task.task_id,
+                            status=BackgroundTaskStatus.FAILED,
+                            error=message,
+                            started_at=now,
+                            finished_at=now,
+                        )
+                    )
+                except Exception:
+                    pass
             finally:
                 self._running_tasks.pop(task.task_id, None)
+                self._state_changed.set()
 
     async def _execute_task(self, task: BackgroundTask) -> None:
         """Execute a task and deliver its result."""
 
-        result = await self._executor.execute(task)
-        await self._notify_result(result)
+        try:
+            result = await self._executor.execute(task)
+        except Exception as exc:
+            now = datetime.now(timezone.utc)
+            message = str(exc).strip() or type(exc).__name__
+
+            result = BackgroundTaskResult(
+                task_id=task.task_id,
+                status=BackgroundTaskStatus.FAILED,
+                error=message,
+                started_at=now,
+                finished_at=now,
+            )
+
+        try:
+            await self._notify_result(result)
+        except Exception:
+            # A failing result callback must not terminate a worker.
+            pass
 
     async def _notify_cancelled(self, task: BackgroundTask) -> None:
         """Deliver a cancellation result."""
