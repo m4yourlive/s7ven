@@ -143,20 +143,24 @@ def test_initialize_and_shutdown_use_same_runtime_instance() -> None:
     assert container.runtime.start_calls == 1
     assert container.runtime.stop_calls == 1
 
-def test_voice_pipeline_uses_same_provider_for_stt_and_tts() -> None:
+def test_voice_pipeline_uses_separate_providers_for_stt_and_tts() -> None:
     container = SevenContainer()
-    fake_provider = object()
 
-    container.openai_voice_provider.override(
-        providers.Object(fake_provider)
+    fake_stt_provider = object()
+    fake_tts_provider = object()
+
+    container.faster_whisper_stt_provider.override(
+        providers.Object(fake_stt_provider)
+    )
+    container.piper_tts_provider.override(
+        providers.Object(fake_tts_provider)
     )
 
     pipeline = container.voice_pipeline()
 
     assert isinstance(pipeline, VoicePipeline)
-    assert pipeline._stt_provider is fake_provider
-    assert pipeline._tts_provider is fake_provider
-
+    assert pipeline._stt_provider is fake_stt_provider
+    assert pipeline._tts_provider is fake_tts_provider
 
 def test_voice_assistant_uses_voice_and_ai_pipelines() -> None:
     container = SevenContainer()
@@ -181,10 +185,11 @@ def test_voice_assistant_uses_voice_and_ai_pipelines() -> None:
 def test_voice_pipeline_is_singleton() -> None:
     container = SevenContainer()
 
-    fake_provider = object()
-
-    container.openai_voice_provider.override(
-        providers.Object(fake_provider)
+    container.faster_whisper_stt_provider.override(
+        providers.Object(object())
+    )
+    container.piper_tts_provider.override(
+        providers.Object(object())
     )
 
     first = container.voice_pipeline()
@@ -338,6 +343,73 @@ def test_runtime_shutdown_failure_preserves_resources() -> None:
     ):
         shutdown_container(container)
 
-    voice_pipeline.close.assert_not_awaited()
-    engine.close.assert_not_awaited()
-    database_manager.dispose.assert_not_awaited()
+    voice_pipeline.close.assert_awaited_once()
+    engine.close.assert_awaited_once()
+    database_manager.dispose.assert_awaited_once()
+
+def test_shutdown_continues_after_resource_failure() -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    import pytest
+    from dependency_injector import providers
+
+    from seven.core.di.container import shutdown_container
+
+    voice = MagicMock()
+    voice.close = AsyncMock(
+        side_effect=RuntimeError("Voice close failed")
+    )
+
+    engine = MagicMock()
+    engine.close = AsyncMock()
+
+    database = MagicMock()
+    database.dispose = AsyncMock()
+
+    container = MagicMock()
+    container.voice_pipeline = providers.Object(voice)
+    container.ai_engine = providers.Object(engine)
+    container.database_session_manager = providers.Object(database)
+
+    with pytest.raises(RuntimeError, match="Voice close failed"):
+        shutdown_container(container, stop_runtime=False)
+
+    voice.close.assert_awaited_once()
+    engine.close.assert_awaited_once()
+    database.dispose.assert_awaited_once()
+
+def test_shutdown_uses_async_runner() -> None:
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    from dependency_injector import providers
+
+    from seven.core.di.container import shutdown_container
+
+    voice = MagicMock()
+    voice.close = AsyncMock()
+
+    engine = MagicMock()
+    engine.close = AsyncMock()
+
+    database = MagicMock()
+    database.dispose = AsyncMock()
+
+    container = MagicMock()
+    container.voice_pipeline = providers.Object(voice)
+    container.ai_engine = providers.Object(engine)
+    container.database_session_manager = providers.Object(database)
+
+    runner = MagicMock()
+    runner.run.side_effect = asyncio.run
+
+    shutdown_container(
+        container,
+        async_runner=runner,
+        stop_runtime=False,
+    )
+
+    runner.run.assert_called_once()
+    voice.close.assert_awaited_once()
+    engine.close.assert_awaited_once()
+    database.dispose.assert_awaited_once()

@@ -9,11 +9,9 @@ from seven.core.voice.detection.interfaces import (
 from seven.core.voice.detection.voice_activity_monitor import (
     VoiceActivityMonitor,
 )
-
 from seven.core.voice.detection.wake_word_detector import (
     BasicWakeWordDetector,
 )
-
 from seven.core.voice.models import (
     AudioFormat,
     AudioInput,

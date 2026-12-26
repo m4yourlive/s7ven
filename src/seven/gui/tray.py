@@ -1,8 +1,10 @@
+
 """S7VEN system tray controller."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from seven.gui.tray_menu import create_tray_menu
@@ -42,16 +44,23 @@ class TrayController:
     def _create_icon(self) -> Any:
         """Create the native system tray icon."""
         import pystray
-        from PIL import Image, ImageDraw
+        from PIL import Image
 
-        image = Image.new("RGBA", (64, 64), (255, 255, 255, 255))
-        draw = ImageDraw.Draw(image)
-        draw.text(
-            (21, 10),
-            "7",
-            fill="#ff2d2d",
-            stroke_width=1,
+        icon_path = (
+            Path(__file__).resolve().parent
+            / "frontend"
+            / "assets"
+            / "icons"
+            / "s7ven-icon.png"
         )
+
+        if not icon_path.is_file():
+            raise FileNotFoundError(
+                f"System tray icon not found: {icon_path}"
+            )
+
+        with Image.open(icon_path) as source:
+            image = source.convert("RGBA").copy()
 
         menu = create_tray_menu(
             pystray,

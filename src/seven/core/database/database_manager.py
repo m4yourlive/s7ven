@@ -1,9 +1,9 @@
+
 """Database lifecycle and migration management."""
 
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from typing import Any
 
 from alembic import command
@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from seven.core.database.database_config import DatabaseConfig
 from seven.core.database.session import DatabaseSessionManager
+from seven.core.paths import application_paths
 
 
 class DatabaseManager:
@@ -54,16 +55,32 @@ class DatabaseManager:
 
     @staticmethod
     def _get_alembic_config() -> Config:
-        """Load the project's Alembic configuration."""
-        project_root = Path(__file__).resolve().parents[4]
-        config_path = project_root / "alembic.ini"
+        """Load the application's Alembic configuration."""
+        config_path = application_paths.alembic_config_path
+        migrations_dir = application_paths.migrations_dir
 
         if not config_path.is_file():
             raise FileNotFoundError(
                 f"Alembic configuration not found: {config_path}"
             )
 
-        return Config(str(config_path))
+        if not migrations_dir.is_dir():
+            raise FileNotFoundError(
+                f"Alembic migrations directory not found: {migrations_dir}"
+            )
+
+        alembic_config = Config(str(config_path))
+
+        alembic_config.set_main_option(
+            "script_location",
+            str(migrations_dir),
+        )
+        alembic_config.set_main_option(
+            "prepend_sys_path",
+            str(migrations_dir.parents[3]),
+        )
+
+        return alembic_config
 
     @staticmethod
     def _run_upgrade(

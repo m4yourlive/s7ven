@@ -1,17 +1,17 @@
-
-"""JavaScript-Python bridge for the S7VEN frontend."""
-
 from __future__ import annotations
 
 import asyncio
 import base64
 import logging
+import time
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from enum import Enum
 from math import isfinite
 from typing import Any
 from uuid import UUID
+
+import psutil
 
 from seven.core.agents.confirmation_manager import ConfirmationManager
 from seven.core.conversations.context_injector import ContextInjector
@@ -21,6 +21,9 @@ from seven.core.conversations.memory_retriever import MemoryRetriever
 from seven.core.conversations.memory_service import MemoryService
 from seven.core.conversations.message_service import MessageService
 from seven.core.conversations.user_profile_service import UserProfileService
+from seven.core.conversations.user_data_deletion_service import (
+    UserDataDeletionService,
+)
 from seven.core.database.repositories.user_profile_repository import (
     UserProfileRepository,
 )
@@ -29,9 +32,16 @@ from seven.core.voice.assistant import VoiceAssistant
 from seven.core.voice.capture.audio_decoder import AudioDecoder
 from seven.core.voice.capture.audio_validator import AudioValidator
 from seven.core.voice.models import AudioFormat
-
-from seven.core.conversations.user_data_deletion_service import (
-    UserDataDeletionService,
+from seven.core.config import ConfigurationManager
+from seven.gui.windows_startup import (
+    disable_startup,
+    enable_startup,
+    is_startup_enabled,
+)
+from seven.gui.windows_startup import (
+    disable_startup,
+    enable_startup,
+    is_startup_enabled,
 )
 
 logger = logging.getLogger(__name__)
@@ -56,6 +66,9 @@ class FrontendBridge:
         user_data_deletion_service_provider: (
             Callable[..., UserDataDeletionService] | None
         ) = None,
+        config_manager_provider: (
+            Callable[[], ConfigurationManager] | None
+        ) = None,
     ) -> None:
         self._voice_assistant_provider = voice_assistant_provider
         self._voice_config_provider = voice_config_provider
@@ -70,9 +83,9 @@ class FrontendBridge:
         self._user_data_deletion_service_provider = (
             user_data_deletion_service_provider
         )
+        self._config_manager_provider = config_manager_provider
         self._audio_decoder = AudioDecoder()
         self._audio_validator = AudioValidator()
-        
 
     # ------------------------------------------------------------------
     # Async execution
@@ -117,6 +130,44 @@ class FrontendBridge:
             "success": True,
             "message": "Python bridge is connected.",
         }
+
+    # ------------------------------------------------------------------
+    # System metrics
+    # ------------------------------------------------------------------
+
+    def get_system_metrics(self) -> dict[str, Any]:
+        """Return current system resource metrics."""
+        try:
+            cpu_percent = psutil.cpu_percent(interval=None)
+            memory = psutil.virtual_memory()
+            network = psutil.net_io_counters()
+
+            uptime_seconds = max(
+                0,
+                int(time.time() - psutil.boot_time()),
+            )
+
+            return {
+                "success": True,
+                "cpu_percent": round(cpu_percent, 1),
+                "memory_percent": round(memory.percent, 1),
+                "memory_used_bytes": memory.used,
+                "memory_total_bytes": memory.total,
+                "network_sent_bytes": (
+                    network.bytes_sent if network else 0
+                ),
+                "network_received_bytes": (
+                    network.bytes_recv if network else 0
+                ),
+                "uptime_seconds": uptime_seconds,
+            }
+
+        except Exception:
+            logger.exception("Failed to retrieve system metrics.")
+            return {
+                "success": False,
+                "error": "System metrics are unavailable.",
+            }
 
     # ------------------------------------------------------------------
     # Confirmation workflow
@@ -645,7 +696,7 @@ class FrontendBridge:
                 "error": str(exc),
             }
 
-    
+
     async def _rename_conversation_async(
         self,
         conversation_id: str,
@@ -686,7 +737,7 @@ class FrontendBridge:
 
 
 
-        
+
     def delete_conversation(
         self,
         conversation_id: str,
@@ -733,7 +784,7 @@ class FrontendBridge:
                 "success": True,
                 "conversation_id": conversation_id,
             }
-        
+
     # ------------------------------------------------------------------
     # AI conversation
     # ------------------------------------------------------------------
@@ -783,7 +834,7 @@ class FrontendBridge:
                 "success": False,
                 "error": str(exc),
             }
-            
+
     async def _send_message_async(
         self,
         message: str,
@@ -1000,6 +1051,33 @@ class FrontendBridge:
                 "success": False,
                 "error": "Failed to list memories.",
                 "memories": [],
+            }
+
+    async def _get_memory_statistics_async(self) -> dict[str, Any]:
+        """Retrieve aggregate statistics for persistent memories."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            service = MemoryService(session)
+            statistics = await service.repository.get_statistics()
+
+            return {
+                "success": True,
+                **statistics,
+            }
+
+    def get_memory_statistics(self) -> dict[str, Any]:
+        """Return aggregate statistics for persistent memories."""
+        try:
+            return self._run_async(
+                self._get_memory_statistics_async()
+            )
+        except Exception:
+            logger.exception("Failed to retrieve memory statistics.")
+            return {
+                "success": False,
+                "error": "Failed to retrieve memory statistics.",
             }
 
     async def _list_memories_async(
@@ -1327,4 +1405,97 @@ class FrontendBridge:
             return {
                 "success": False,
                 "error": str(exc),
+            }
+
+    # ------------------------------------------------------------------
+    # Application settings
+    # ------------------------------------------------------------------
+
+    def get_settings(self) -> dict[str, Any]:
+        """Return the current application settings."""
+        if self._config_manager_provider is None:
+            return {
+                "success": False,
+                "error": "Configuration manager is not configured.",
+            }
+
+        try:
+            return {
+                "success": True,
+                "language": "en",
+                "launch_on_startup": is_startup_enabled(),
+                "theme": "light",
+                "font_size": "medium",
+            }
+
+        except Exception:
+            logger.exception("Failed to retrieve application settings.")
+            return {
+                "success": False,
+                "error": "Failed to retrieve application settings.",
+            }
+
+    def save_settings(
+        self,
+        settings: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Save supported application settings."""
+        if self._config_manager_provider is None:
+            return {
+                "success": False,
+                "error": "Configuration manager is not configured.",
+            }
+
+        if not isinstance(settings, Mapping):
+            return {
+                "success": False,
+                "error": "Settings must be an object.",
+            }
+
+        startup_enabled = settings.get("launch_on_startup")
+
+        if not isinstance(startup_enabled, bool):
+            return {
+                "success": False,
+                "error": "Launch on startup must be a boolean.",
+            }
+
+        previous_startup = is_startup_enabled()
+
+        try:
+            config_manager = self._config_manager_provider()
+
+            if startup_enabled:
+                enable_startup()
+            else:
+                disable_startup()
+
+            try:
+                config_manager.save_runtime_auto_start(
+                    startup_enabled
+                )
+                config_manager.reload()
+
+            except Exception:
+                if previous_startup:
+                    enable_startup()
+                else:
+                    disable_startup()
+
+                raise
+
+            return {
+                "success": True,
+                "language": "en",
+                "launch_on_startup": is_startup_enabled(),
+                "theme": "light",
+                "font_size": "medium",
+                "message": "Settings saved successfully.",
+            }
+
+        except Exception:
+            logger.exception("Failed to save application settings.")
+            return {
+                "success": False,
+                "error": "Failed to save application settings.",
             }

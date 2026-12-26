@@ -127,3 +127,37 @@ async def test_synthesize_after_close_raises_error(pipeline):
 
     with pytest.raises(RuntimeError, match="Voice pipeline is closed"):
         await pipeline.synthesize(SpeechRequest(text="Hello"))
+
+@pytest.mark.asyncio
+async def test_shared_provider_is_closed_only_once():
+    provider = AsyncMock()
+    pipeline = VoicePipeline(provider, provider)
+
+    await pipeline.close()
+
+    provider.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_transcribe_rejects_invalid_audio(pipeline):
+    from seven.core.voice.exceptions import AudioInputError
+
+    with pytest.raises(AudioInputError, match="Invalid audio input"):
+        await pipeline.transcribe(b"invalid-audio")
+
+
+@pytest.mark.asyncio
+async def test_close_raises_exception_group_when_both_providers_fail(
+    providers,
+):
+    stt, tts = providers
+    stt.close.side_effect = RuntimeError("STT failed")
+    tts.close.side_effect = RuntimeError("TTS failed")
+    pipeline = VoicePipeline(stt, tts)
+
+    with pytest.raises(ExceptionGroup) as exc_info:
+        await pipeline.close()
+
+    assert len(exc_info.value.exceptions) == 2
+    stt.close.assert_awaited_once()
+    tts.close.assert_awaited_once()

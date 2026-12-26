@@ -1,9 +1,12 @@
 """Tests for voice turn management."""
 
+import asyncio
+
+import pytest
+
 from seven.core.voice.models import VoiceState
 from seven.core.voice.turn_manager import VoiceTurnManager
-import asyncio
-import pytest
+
 
 def test_initial_state_is_idle():
     manager = VoiceTurnManager()

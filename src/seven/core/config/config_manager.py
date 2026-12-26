@@ -118,6 +118,54 @@ class ConfigurationManager:
         """Reload configuration without discarding the active version."""
         return self.load()
 
+    def save_runtime_auto_start(self, enabled: bool) -> None:
+        """Persist the Windows startup preference to the YAML file."""
+        if not isinstance(enabled, bool):
+            raise TypeError("enabled must be a boolean.")
+
+        data = self._load_yaml()
+
+        self._set_nested(
+            data,
+            ["runtime", "auto_start"],
+            enabled,
+        )
+
+        temporary_path = self.config_path.with_name(
+            f".{self.config_path.name}.tmp"
+        )
+
+        try:
+            self.config_path.parent.mkdir(
+                parents=True,
+                exist_ok=True,
+            )
+
+            with temporary_path.open(
+                "w",
+                encoding="utf-8",
+            ) as file:
+                yaml.safe_dump(
+                    data,
+                    file,
+                    allow_unicode=True,
+                    sort_keys=False,
+                )
+                file.flush()
+                os.fsync(file.fileno())
+
+            os.replace(temporary_path, self.config_path)
+
+        except (OSError, yaml.YAMLError) as exc:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+            raise ConfigurationLoadError(
+                f"Failed to save startup configuration: {exc}"
+            ) from exc
+
     def get(
         self,
         key: str,

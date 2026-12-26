@@ -1,8 +1,8 @@
 
 """Voice assistant orchestration."""
 
-from seven.core.ai.pipeline import AIResponsePipeline
 from seven.core.ai.models import GenerationResponse
+from seven.core.ai.pipeline import AIResponsePipeline
 from seven.core.voice.exceptions import AudioInputError
 from seven.core.voice.models import AudioInput, TranscriptionResult, VoiceState
 from seven.core.voice.pipeline import VoicePipeline

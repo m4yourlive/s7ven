@@ -1,6 +1,11 @@
 
 "use strict";
 
+document.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+});
+
+
 /* =========================================
    CONSTANTS
 ========================================= */
@@ -107,6 +112,7 @@ let audioChunks = [];
 let isRecording = false;
 let isVoiceProcessing = false;
 let currentVoiceAudio = null;
+let previousNetworkSample = null;
 
 /* =========================================
    TOOL APPROVAL STATE
@@ -176,9 +182,13 @@ function setActivePage(target) {
     });
 
     if (topbarOverline) {
-        topbarOverline.textContent = target === "settings"
-            ? "PREFERENCES"
-            : "WORKSPACE";
+        const overlines = {
+            settings: "PREFERENCES",
+            about: "SYSTEM INFORMATION",
+        };
+
+        topbarOverline.textContent =
+            overlines[target] || "WORKSPACE";
     }
 
     return true;
@@ -304,6 +314,195 @@ function initializeSettingsNavigation() {
     }
 }
 
+/* =========================================
+   SETTINGS MANAGEMENT
+========================================= */
+
+const settingsSaveButton = document.getElementById("settings-save");
+const settingsResetButton = document.getElementById("settings-reset");
+const settingsSaveStatus = document.getElementById("settings-save-status");
+const startupSetting = document.getElementById("startup-setting");
+
+let savedSettings = null;
+let isSettingsSaving = false;
+
+function getSettingsValues() {
+    return {
+        launch_on_startup: Boolean(startupSetting?.checked),
+    };
+}
+
+function setSettingsValues(settings) {
+    if (startupSetting) {
+        startupSetting.checked = Boolean(
+            settings.launch_on_startup
+        );
+    }
+}
+
+function hasUnsavedSettings() {
+    if (!savedSettings) {
+        return false;
+    }
+
+    return (
+        JSON.stringify(getSettingsValues()) !==
+        JSON.stringify(savedSettings)
+    );
+}
+
+function updateSettingsStatus(message = null) {
+    if (!settingsSaveStatus) {
+        return;
+    }
+
+    if (message) {
+        settingsSaveStatus.textContent = message;
+        return;
+    }
+
+    settingsSaveStatus.textContent = hasUnsavedSettings()
+        ? "Unsaved Changes"
+        : "All Changes Saved";
+}
+
+function updateSettingsButtons() {
+    const unsaved = hasUnsavedSettings();
+
+    if (settingsSaveButton) {
+        settingsSaveButton.disabled = (
+            !bridgeReady ||
+            !unsaved ||
+            isSettingsSaving
+        );
+    }
+
+    if (settingsResetButton) {
+        settingsResetButton.disabled = (
+            !unsaved ||
+            isSettingsSaving
+        );
+    }
+
+    updateSettingsStatus();
+}
+
+async function loadSettings() {
+    if (!bridgeReady) {
+        return false;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.get_settings !== "function") {
+        updateSettingsStatus("Settings service unavailable.");
+        return false;
+    }
+
+    try {
+        const result = await api.get_settings();
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to load settings."
+            );
+        }
+
+        setSettingsValues(result);
+
+        savedSettings = getSettingsValues();
+
+        updateSettingsButtons();
+
+        return true;
+
+    } catch (error) {
+        showError(error, "Unable to load settings.");
+        updateSettingsStatus("Failed to Load Settings.");
+        return false;
+    }
+}
+
+function resetSettings() {
+    if (!savedSettings || isSettingsSaving) {
+        return;
+    }
+
+    setSettingsValues(savedSettings);
+    updateSettingsButtons();
+}
+
+async function saveSettings() {
+    if (
+        !bridgeReady ||
+        !hasUnsavedSettings() ||
+        isSettingsSaving
+    ) {
+        return false;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.save_settings !== "function") {
+        updateSettingsStatus("Settings service unavailable.");
+        return false;
+    }
+
+    isSettingsSaving = true;
+    updateSettingsButtons();
+    updateSettingsStatus("Saving Changes...");
+
+    try {
+        const result = await api.save_settings(
+            getSettingsValues()
+        );
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to save settings."
+            );
+        }
+
+        savedSettings = getSettingsValues();
+
+        setSettingsValues(result);
+
+        savedSettings = getSettingsValues();
+
+        updateSettingsButtons();
+        updateSettingsStatus("Changes Saved Successfully.");
+
+        return true;
+
+    } catch (error) {
+        showError(error, "Unable to save settings.");
+        updateSettingsStatus("Failed to Save Changes.");
+        return false;
+
+    } finally {
+        isSettingsSaving = false;
+        updateSettingsButtons();
+    }
+}
+
+function initializeSettingsInterface() {
+    startupSetting?.addEventListener(
+        "change",
+        updateSettingsButtons
+    );
+
+    settingsSaveButton?.addEventListener(
+        "click",
+        saveSettings
+    );
+
+    settingsResetButton?.addEventListener(
+        "click",
+        resetSettings
+    );
+
+    updateSettingsButtons();
+}
 
 /* =========================================
    MEMORY MANAGEMENT
@@ -704,7 +903,7 @@ function filterMemoryCards() {
     };
 }
 
-function renderMemoryList() {
+async function renderMemoryList() {
     if (!memoryList) {
         return;
     }
@@ -724,6 +923,7 @@ function renderMemoryList() {
     }
 
     filterMemoryCards();
+    await updateMemoryStatistics();
 }
 
 async function loadMemories() {
@@ -802,6 +1002,55 @@ async function loadMemories() {
             isMemoryLoading = false;
             updateSystemStatus("SYSTEM READY");
         }
+    }
+}
+
+function formatMemoryStorage(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) {
+        return `${(bytes / 1024).toFixed(1)} KB`;
+    }
+
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function updateMemoryStatistics() {
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.get_memory_statistics !== "function") {
+        return;
+    }
+
+    try {
+        const result = await api.get_memory_statistics();
+
+        if (!result?.success) return;
+
+        const total = document.querySelector(
+            '[data-memory-stat="total"]'
+        );
+        const categories = document.querySelector(
+            '[data-memory-stat="categories"]'
+        );
+        const storage = document.querySelector(
+            '[data-memory-stat="storage"]'
+        );
+
+        if (total) {
+            total.textContent = result.total.toLocaleString();
+        }
+
+        if (categories) {
+            categories.textContent = result.categories.toLocaleString();
+        }
+
+        if (storage) {
+            storage.textContent = formatMemoryStorage(
+                result.storage_bytes
+            );
+        }
+    } catch (error) {
+        console.error("Failed to update memory statistics:", error);
     }
 }
 
@@ -911,6 +1160,115 @@ function updateSystemStatus(status) {
 
     if (statusText) {
         statusText.textContent = status;
+    }
+}
+
+function formatBytes(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+
+    const units = ["KB", "MB", "GB", "TB"];
+    let value = bytes / 1024;
+    let unitIndex = 0;
+
+    while (value >= 1024 && unitIndex < units.length - 1) {
+        value /= 1024;
+        unitIndex++;
+    }
+
+    return `${value.toFixed(1)} ${units[unitIndex]}`;
+}
+
+function formatNetworkSpeed(bytesPerSecond) {
+    if (bytesPerSecond < 1024) {
+        return `${bytesPerSecond.toFixed(0)} B/s`;
+    }
+
+    if (bytesPerSecond < 1024 * 1024) {
+        return `${(bytesPerSecond / 1024).toFixed(1)} KB/s`;
+    }
+
+    return `${(bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`;
+}
+
+function formatUptime(seconds) {
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor((seconds % 86400) / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+
+    if (days > 0) return `${days}d ${hours}h`;
+    if (hours > 0) return `${hours}h ${minutes}m`;
+
+    return `${minutes}m`;
+}
+
+async function updateDashboardMetrics() {
+    if (!window.pywebview?.api?.get_system_metrics) return;
+
+    try {
+        const metrics = await window.pywebview.api.get_system_metrics();
+
+        if (!metrics?.success) return;
+
+        const cpu = document.querySelector('[data-metric="cpu"]');
+        const ram = document.querySelector('[data-metric="ram"]');
+        const network = document.querySelector('[data-metric="network"]');
+        const uptime = document.querySelector('[data-metric="uptime"]');
+
+        if (cpu) {
+            cpu.textContent = `${metrics.cpu_percent}%`;
+            cpu.closest(".metric-body")
+                ?.querySelector(".meter")
+                ?.style.setProperty("--value", `${metrics.cpu_percent}%`);
+        }
+
+        if (ram) {
+            ram.textContent = `${metrics.memory_percent}%`;
+            ram.closest(".metric-body")
+                ?.querySelector(".meter")
+                ?.style.setProperty("--value", `${metrics.memory_percent}%`);
+        }
+
+        if (network) {
+            const currentTime = Date.now();
+
+            if (previousNetworkSample) {
+                const elapsedSeconds =
+                    (currentTime - previousNetworkSample.timestamp) / 1000;
+
+                if (elapsedSeconds > 0) {
+                    const uploadSpeed = Math.max(
+                        0,
+                        (metrics.network_sent_bytes -
+                            previousNetworkSample.sent) / elapsedSeconds
+                    );
+
+                    const downloadSpeed = Math.max(
+                        0,
+                        (metrics.network_received_bytes -
+                            previousNetworkSample.received) / elapsedSeconds
+                    );
+
+                    network.textContent =
+                        `↑ ${formatNetworkSpeed(uploadSpeed)} / ↓ ${formatNetworkSpeed(downloadSpeed)}`;
+                }
+            } else {
+                network.textContent = "↑ -- / ↓ --";
+            }
+
+            previousNetworkSample = {
+                timestamp: currentTime,
+                sent: metrics.network_sent_bytes,
+                received: metrics.network_received_bytes,
+            };
+
+            network.classList.remove("is-success");
+        }
+
+        if (uptime) {
+            uptime.textContent = formatUptime(metrics.uptime_seconds);
+        }
+    } catch (error) {
+        console.error("Failed to update dashboard metrics:", error);
     }
 }
 
@@ -1520,6 +1878,122 @@ function startNewConversation() {
    CONVERSATIONS: RENAME
 ========================================= */
 
+function showConversationModal({
+    title,
+    message,
+    inputValue = "",
+    confirmLabel = "Confirm",
+    danger = false,
+    showInput = false,
+}) {
+    return new Promise((resolve) => {
+        const overlay = document.createElement("div");
+        overlay.className = "s7-modal-overlay";
+
+        const modal = document.createElement("div");
+        modal.className = "s7-modal";
+
+        const heading = document.createElement("h2");
+        heading.className = "s7-modal-title";
+        heading.textContent = title;
+
+        const description = document.createElement("p");
+        description.className = "s7-modal-description";
+        description.textContent = message;
+
+        modal.append(heading, description);
+
+        let input = null;
+
+        if (showInput) {
+            input = document.createElement("input");
+            input.className = "s7-modal-input";
+            input.type = "text";
+            input.value = inputValue;
+            input.maxLength = 120;
+            input.placeholder = "Conversation title";
+            modal.appendChild(input);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "s7-modal-actions";
+
+        const cancelButton = document.createElement("button");
+        cancelButton.type = "button";
+        cancelButton.className = "s7-modal-button secondary";
+        cancelButton.textContent = "Cancel";
+
+        const confirmButton = document.createElement("button");
+        confirmButton.type = "button";
+        confirmButton.className = danger
+            ? "s7-modal-button danger"
+            : "s7-modal-button primary";
+        confirmButton.textContent = confirmLabel;
+
+        actions.append(cancelButton, confirmButton);
+        modal.appendChild(actions);
+        overlay.appendChild(modal);
+        document.body.appendChild(overlay);
+
+        const finish = (value) => {
+            document.removeEventListener("keydown", handleKeydown);
+            overlay.remove();
+            resolve(value);
+        };
+
+        const handleKeydown = (event) => {
+            if (event.key === "Escape") {
+                finish(null);
+            }
+
+            if (
+                event.key === "Enter" &&
+                showInput &&
+                document.activeElement === input
+            ) {
+                event.preventDefault();
+                confirmButton.click();
+            }
+        };
+
+        cancelButton.addEventListener("click", () => finish(null));
+
+        confirmButton.addEventListener("click", () => {
+            if (showInput) {
+                const value = input.value.trim();
+
+                if (!value) {
+                    input.classList.add("invalid");
+                    input.focus();
+                    return;
+                }
+
+                finish(value);
+            } else {
+                finish(true);
+            }
+        });
+
+        overlay.addEventListener("click", (event) => {
+            if (event.target === overlay) {
+                finish(null);
+            }
+        });
+
+        document.addEventListener("keydown", handleKeydown);
+
+        requestAnimationFrame(() => {
+            if (input) {
+                input.focus();
+                input.select();
+            } else {
+                cancelButton.focus();
+            }
+        });
+    });
+}
+
+
 async function renameActiveConversation() {
     if (
         !activeConversationId ||
@@ -1539,19 +2013,15 @@ async function renameActiveConversation() {
         return;
     }
 
-    const proposedTitle = window.prompt(
-        "Enter a new conversation title:",
-        activeConversationTitleValue
-    );
+    const newTitle = await showConversationModal({
+        title: "Rename Conversation",
+        message: "Enter a new name for this conversation.",
+        inputValue: activeConversationTitleValue,
+        confirmLabel: "Save Changes",
+        showInput: true,
+    });
 
-    if (proposedTitle === null) {
-        return;
-    }
-
-    const newTitle = proposedTitle.trim();
-
-    if (!newTitle) {
-        window.alert("Conversation title cannot be empty.");
+    if (newTitle === null) {
         return;
     }
 
@@ -1577,18 +2047,18 @@ async function renameActiveConversation() {
         await loadConversations(
             conversationSearchInput?.value?.trim() || ""
         );
+
         setConversationSelection(activeConversationId);
 
     } catch (error) {
-        window.alert(
-            showError(error, "Unable to rename conversation.")
-        );
+        showError(error, "Unable to rename conversation.");
     }
 }
 
 /* =========================================
    CONVERSATIONS: DELETE
 ========================================= */
+
 
 
 async function deleteActiveConversation() {
@@ -1601,9 +2071,13 @@ async function deleteActiveConversation() {
         return;
     }
 
-    const confirmed = window.confirm(
-        "Delete this conversation permanently? This action cannot be undone."
-    );
+    const confirmed = await showConversationModal({
+        title: "Delete Conversation",
+        message:
+            "This conversation will be permanently deleted. This action cannot be undone.",
+        confirmLabel: "Delete",
+        danger: true,
+    });
 
     if (!confirmed) {
         return;
@@ -1673,9 +2147,7 @@ async function deleteActiveConversation() {
         updateSystemStatus("SYSTEM READY");
 
     } catch (error) {
-        window.alert(
-            showError(error, "Unable to delete conversation.")
-        );
+        showError(error, "Unable to delete conversation.");
     }
 }
 
@@ -1929,11 +2401,18 @@ async function initializeBridge() {
             bridgeReady = true;
 
             updateSystemStatus(`${appInfo.name} CONNECTED`);
+            await loadSettings();
             updateComposer();
             updateHistoryComposer();
 
             initializeApprovalInterface();
             startApprovalPolling();
+            updateDashboardMetrics();
+            setInterval(() => {
+                if (bridgeReady) {
+                    updateDashboardMetrics();
+                }
+            }, 3000);
 
             if (
                 document.querySelector(
@@ -2377,8 +2856,43 @@ async function startVoiceRecording() {
 
     } catch (error) {
         stopAudioStream();
+
+        isRecording = false;
         updateVoiceButton(false);
-        updateVoiceStatus(error.message || "Voice error");
+
+        let message = "Unable to start voice recording.";
+
+        switch (error.name) {
+            case "NotAllowedError":
+            case "PermissionDeniedError":
+                message =
+                    "Microphone access denied. Check Windows and app permissions.";
+                break;
+
+            case "NotFoundError":
+            case "DevicesNotFoundError":
+                message = "No microphone detected.";
+                break;
+
+            case "NotReadableError":
+            case "TrackStartError":
+                message =
+                    "Microphone is unavailable or being used by another app.";
+                break;
+
+            case "OverconstrainedError":
+                message = "Microphone does not meet the required settings.";
+                break;
+
+            case "NotSupportedError":
+                message = "Audio recording is not supported.";
+                break;
+
+            default:
+                message = error.message || message;
+        }
+
+        updateVoiceStatus(message);
         updateSystemStatus("VOICE ERROR");
 
         console.error("Voice recording failed:", error);
@@ -2394,6 +2908,9 @@ function stopAudioStream() {
 
 function stopVoiceRecording() {
     if (!mediaRecorder || mediaRecorder.state === "inactive") {
+        isRecording = false;
+        updateVoiceButton(false);
+        stopAudioStream();
         return;
     }
 
@@ -2401,8 +2918,16 @@ function stopVoiceRecording() {
     updateVoiceButton(false);
     updateVoiceStatus("Processing audio...");
 
-    mediaRecorder.stop();
-    stopAudioStream();
+    try {
+        mediaRecorder.stop();
+    } catch (error) {
+        console.error("Failed to stop voice recording:", error);
+        updateVoiceStatus("Voice error");
+        isVoiceProcessing = false;
+        updateSystemStatus("VOICE ERROR");
+    } finally {
+        stopAudioStream();
+    }
 }
 
 async function playVoiceAudio(base64Audio, audioFormat = "mp3") {
@@ -2501,10 +3026,17 @@ async function handleVoiceRecordingStop() {
         );
 
         if (!result?.success) {
+            console.error("[S7VEN DEBUG] Audio processing failed:", result);
             throw new Error(
                 result?.error || "Voice processing failed."
             );
         }
+
+        console.log("[S7VEN DEBUG] Audio processing succeeded:", {
+            transcription: Boolean(result.transcription),
+            response: Boolean(result.response),
+            audio: Boolean(result.audio),
+        });
 
         if (result.transcription) {
             appendMessage(result.transcription, "user");
@@ -2526,7 +3058,12 @@ async function handleVoiceRecordingStop() {
         updateVoiceStatus("Voice standby");
 
     } catch (error) {
-        updateVoiceStatus("Voice error");
+        const message =
+            error.message || "Voice processing failed.";
+
+        updateVoiceStatus(message);
+        updateSystemStatus("VOICE ERROR");
+
         console.error("Voice processing failed:", error);
 
     } finally {
@@ -2690,6 +3227,7 @@ if (voiceButton) {
 
 initializeNavigation();
 initializeSettingsNavigation();
+initializeSettingsInterface();
 initializeMemoryInterface();
 initializeConversationInterface();
 
@@ -2705,3 +3243,26 @@ if (window.pywebview?.api) {
 
 updateComposer();
 updateHistoryComposer();
+
+/*GREETINGS*/
+function updateGreeting() {
+    const greetingElement = document.getElementById("greeting-text");
+
+    if (!greetingElement) return;
+
+    const hour = new Date().getHours();
+
+    let greeting;
+
+    if (hour >= 5 && hour < 12) {
+        greeting = "Good Morning";
+    } else if (hour >= 12 && hour < 17) {
+        greeting = "Good Afternoon";
+    } else if (hour >= 17 && hour < 21) {
+        greeting = "Good Evening";
+    } else {
+        greeting = "Good Night";
+    }
+
+    greetingElement.textContent = greeting;
+}

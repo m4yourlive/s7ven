@@ -7,10 +7,13 @@ from seven.core.di.container import SevenContainer, shutdown_container
 from seven.gui import WebViewApplication
 from seven.gui.async_runner import AsyncLoopRunner
 from seven.gui.bridge import FrontendBridge
+from seven.core.config.bootstrap import initialize_user_environment
 
 
 def main() -> int:
     """Initialize and run the S7VEN desktop application."""
+    initialize_user_environment()
+
     container = SevenContainer()
     async_runner = AsyncLoopRunner()
     runner_started = False
@@ -35,6 +38,7 @@ def main() -> int:
             user_data_deletion_service_provider=(
                 container.user_data_deletion_service
             ),
+            config_manager_provider=lambda: container.config_manager(),
         )
 
         try:
