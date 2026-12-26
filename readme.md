@@ -59,12 +59,6 @@ The project is currently in its early development stage. This first public relea
 
 Screenshots will be added in a future documentation update.
 
-## System Requirements
-
-- Windows 10 or Windows 11
-- Internet connection for cloud-based AI providers
-- Additional resources may be required for local AI models and voice processing
-
 # S7VEN v0.1.0 — Installation & Setup Guide
 
 This guide explains how to install S7VEN v0.1.0 on Windows and configure its local AI runtime using Ollama and Qwen 3.5.
