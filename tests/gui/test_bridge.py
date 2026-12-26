@@ -10,7 +10,7 @@ def test_get_app_info() -> None:
 
     assert result == {
         "name": "S7VEN",
-        "version": "0.1.0a0",
+        "version": "0.1.0",
         "status": "ready",
     }
 
