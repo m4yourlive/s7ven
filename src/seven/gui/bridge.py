@@ -120,7 +120,7 @@ class FrontendBridge:
         """Return basic application information."""
         return {
             "name": "S7VEN",
-            "version": "0.1.0a0",
+            "version": "0.1.0",
             "status": "ready",
         }
 
