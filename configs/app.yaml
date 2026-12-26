@@ -1,6 +1,6 @@
 app:
   name: Seven
-  version: "0.1.0a0"
+  version: "0.1.0"
   environment: development
 
 runtime:
