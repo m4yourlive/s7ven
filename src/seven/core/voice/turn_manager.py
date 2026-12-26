@@ -1,3 +1,4 @@
+
 """Manage voice conversation turns and state transitions."""
 
 import asyncio
@@ -28,7 +29,7 @@ class VoiceTurnManager:
 
     def start_listening(self) -> None:
         """Start listening for user audio."""
-        self._interruption_event.clear()
+        self.reset()
         self._state = VoiceState.LISTENING
 
     def start_processing(self) -> None:
@@ -64,20 +65,22 @@ class VoiceTurnManager:
                 return_when=asyncio.FIRST_COMPLETED,
             )
 
-            if interruption in done:
-                operation.cancel()
-                await asyncio.gather(
-                    operation,
-                    return_exceptions=True,
-                )
-                raise asyncio.CancelledError(
-                    "Voice operation was interrupted."
-                )
+            if operation in done:
+                return await operation
 
-            return await operation
+            operation.cancel()
+            await asyncio.gather(
+                operation,
+                return_exceptions=True,
+            )
+            raise asyncio.CancelledError(
+                "Voice operation was interrupted."
+            )
 
         except asyncio.CancelledError:
-            operation.cancel()
+            if not operation.done():
+                operation.cancel()
+
             await asyncio.gather(
                 operation,
                 return_exceptions=True,

@@ -3,13 +3,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from functools import lru_cache
 import heapq
 import math
 import re
-from collections.abc import Iterable
-from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Protocol
 
 from seven.core.conversations.memory_config import (
@@ -241,43 +241,19 @@ class MemoryScorer:
         category_score = 0.0
         conversation_score = 0.0
         recency_score = 0.0
-
-        memory_conversation_id = getattr(
-            memory,
-            "conversation_id",
-            None,
-        )
-        memory_created_at = getattr(
-            memory,
-            "created_at",
-            None,
-        )
-
         contextual_score = relevance.lexical_relevance_score
 
         if context is not None:
-            contextual_score = self._calculate_contextual_relevance(
+            (
+                contextual_score,
+                category_score,
+                conversation_score,
+                recency_score,
+            ) = self._calculate_contextual_components(
                 relevance=relevance,
                 memory=memory,
                 context=context,
             )
-
-            if context.preferred_categories:
-                category_score = float(
-                    memory.category.casefold()
-                    in context.preferred_categories
-                )
-
-            if context.conversation_id is not None:
-                conversation_score = float(
-                    memory_conversation_id == context.conversation_id
-                )
-
-            if memory_created_at is not None:
-                recency_score = self._calculate_recency(
-                    memory_created_at,
-                    context,
-                )
 
         importance_score = float(memory.importance)
 
@@ -448,13 +424,17 @@ class MemoryScorer:
 
         return self.rank_matches(matches, limit=limit)
 
-    def _calculate_contextual_relevance(
+    def _calculate_contextual_components(
         self,
         relevance: MemoryRelevance,
         memory: MemoryRecord,
         context: MemoryScoringContext,
-    ) -> float:
-        """Combine available relevance and contextual signals."""
+    ) -> tuple[float, float, float, float]:
+        """Calculate contextual relevance and its component signals once."""
+        category_score = 0.0
+        conversation_score = 0.0
+        recency_score = 0.0
+
         weighted_score = (
             relevance.lexical_relevance_score
             * self._config.context_lexical_weight
@@ -462,29 +442,24 @@ class MemoryScorer:
         total_weight = self._config.context_lexical_weight
 
         if context.preferred_categories:
-            category_match = float(
+            category_score = float(
                 memory.category.casefold()
                 in context.preferred_categories
             )
 
             weighted_score += (
-                category_match * self._config.context_category_weight
+                category_score * self._config.context_category_weight
             )
             total_weight += self._config.context_category_weight
 
         if context.conversation_id is not None:
-            conversation_id = getattr(
-                memory,
-                "conversation_id",
-                None,
-            )
-
-            conversation_match = float(
-                conversation_id == context.conversation_id
+            conversation_score = float(
+                getattr(memory, "conversation_id", None)
+                == context.conversation_id
             )
 
             weighted_score += (
-                conversation_match
+                conversation_score
                 * self._config.context_conversation_weight
             )
             total_weight += self._config.context_conversation_weight
@@ -503,9 +478,35 @@ class MemoryScorer:
             total_weight += self._config.context_recency_weight
 
         if total_weight <= 0.0:
-            return 0.0
+            contextual_score = 0.0
+        else:
+            contextual_score = self._clamp(
+                weighted_score / total_weight
+            )
 
-        return self._clamp(weighted_score / total_weight)
+        return (
+            contextual_score,
+            category_score,
+            conversation_score,
+            recency_score,
+        )
+
+    def _calculate_contextual_relevance(
+        self,
+        relevance: MemoryRelevance,
+        memory: MemoryRecord,
+        context: MemoryScoringContext,
+    ) -> float:
+        """Combine available relevance and contextual signals."""
+        contextual_score, _, _, _ = (
+            self._calculate_contextual_components(
+                relevance=relevance,
+                memory=memory,
+                context=context,
+            )
+        )
+
+        return contextual_score
 
     def _calculate_recency(
         self,

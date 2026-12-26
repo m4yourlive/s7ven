@@ -1,20 +1,20 @@
 """Tests for voice assistant orchestration."""
 
+import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
-import asyncio
 
+from seven.core.ai.pipeline import AIResponsePipeline
 from seven.core.voice.assistant import VoiceAssistant
 from seven.core.voice.exceptions import AudioInputError
 from seven.core.voice.models import (
     AudioFormat,
     AudioInput,
     TranscriptionResult,
+    VoiceState,
 )
 from seven.core.voice.pipeline import VoicePipeline
-from seven.core.ai.pipeline import AIResponsePipeline
-from seven.core.voice.models import VoiceState
 
 
 @pytest.fixture
@@ -200,3 +200,91 @@ async def test_synthesize_response_rejects_invalid_response(assistant):
         await instance.synthesize_response("invalid")
 
     voice_pipeline.synthesize.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_synthesis_after_interruption_starts_a_fresh_turn(assistant):
+    instance, voice_pipeline, _ = assistant
+    from seven.core.ai.models import GenerationResponse
+
+    response = GenerationResponse(
+        content="A fresh response",
+        model="test-model",
+        provider="test-provider",
+    )
+    instance.interrupt()
+    voice_pipeline.synthesize.return_value = b"fresh-audio"
+
+    result = await instance.synthesize_response(response)
+
+    assert result == b"fresh-audio"
+    assert instance.is_interrupted is False
+    assert instance.state is VoiceState.IDLE
+    voice_pipeline.synthesize.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_synthesize_response_passes_voice_and_speed(assistant):
+    from seven.core.ai.models import GenerationResponse
+    from seven.core.voice.models import SpeechRequest
+
+    instance, voice_pipeline, _ = assistant
+
+    response = GenerationResponse(
+        content="Hello S7VEN",
+        model="test-model",
+        provider="test-provider",
+    )
+    voice_pipeline.synthesize.return_value = b"speech-audio"
+
+    await instance.synthesize_response(
+        response,
+        voice="test-voice",
+        speed=1.25,
+    )
+
+    voice_pipeline.synthesize.assert_awaited_once_with(
+        SpeechRequest(
+            text="Hello S7VEN",
+            voice="test-voice",
+            speed=1.25,
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_synthesis_can_be_interrupted(assistant):
+    instance, voice_pipeline, _ = assistant
+    from seven.core.ai.models import GenerationResponse
+
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def synthesize(request):
+        started.set()
+
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    voice_pipeline.synthesize.side_effect = synthesize
+
+    response = GenerationResponse(
+        content="Hello S7VEN",
+        model="test-model",
+        provider="test-provider",
+    )
+
+    task = asyncio.create_task(
+        instance.synthesize_response(response)
+    )
+
+    await started.wait()
+    instance.interrupt()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert cancelled.is_set()
+    assert instance.state is VoiceState.IDLE

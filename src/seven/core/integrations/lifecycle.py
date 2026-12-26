@@ -66,6 +66,7 @@ class IntegrationServiceManager:
 
                 except Exception as startup_error:
                     cleanup_errors: list[Exception] = []
+                    failed_services: list[IntegrationService] = []
 
                     rollback_services = [
                         service,
@@ -77,8 +78,16 @@ class IntegrationServiceManager:
                             rollback_service.stop()
                         except Exception as cleanup_error:
                             cleanup_errors.append(cleanup_error)
+                            failed_services.append(rollback_service)
 
-                    self._started.clear()
+                    self._started = [
+                        registered_service
+                        for registered_service in self._services
+                        if any(
+                            registered_service is failed_service
+                            for failed_service in failed_services
+                        )
+                    ]
 
                     if cleanup_errors:
                         raise ExceptionGroup(

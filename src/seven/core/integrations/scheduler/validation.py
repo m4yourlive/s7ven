@@ -1,6 +1,8 @@
 
 """Validation for scheduled task definitions."""
 
+from math import isfinite
+
 from seven.core.integrations.scheduler.exceptions import (
     ScheduleValidationError,
 )
@@ -86,6 +88,13 @@ class DefaultScheduleValidator:
             ):
                 raise ScheduleValidationError(
                     "Interval must be a number."
+                )
+
+            if isinstance(task.interval_seconds, float) and not isfinite(
+                task.interval_seconds
+            ):
+                raise ScheduleValidationError(
+                    "Interval must be finite."
                 )
 
             if task.interval_seconds <= 0:

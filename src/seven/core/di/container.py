@@ -3,9 +3,19 @@
 
 import asyncio
 from pathlib import Path
+from typing import Any
 
 from dependency_injector import containers, providers
 
+from seven.core.agents.confirmation_manager import ConfirmationManager
+from seven.core.agents.reasoning_engine import ReasoningEngine
+from seven.core.agents.safety_policy import SafetyPolicyEngine
+from seven.core.agents.tool_authorizer import ToolAuthorizer
+from seven.core.agents.tools.engine import ToolExecutionEngine
+from seven.core.agents.tools.registry import ToolRegistry
+from seven.core.ai.configuration_coordinator import (
+    AIConfigurationCoordinator,
+)
 from seven.core.ai.context_manager import ConversationContextManager
 from seven.core.ai.engine import AIEngine
 from seven.core.ai.exceptions import AIConfigurationError
@@ -19,41 +29,68 @@ from seven.core.ai.providers.openai_compatible_provider import (
 from seven.core.ai.providers.openai_provider import OpenAIProvider
 from seven.core.ai.request_factory import GenerationRequestFactory
 from seven.core.ai.runtimes import LocalRuntimeFactory, OllamaRuntime
-
 from seven.core.config import AppConfig, ConfigurationManager
 from seven.core.config.config_schema import AIConfig
-
 from seven.core.conversations import (
     ConversationService,
     MemoryConsolidator,
     MemoryService,
     MessageService,
 )
-
+from seven.core.conversations.user_data_deletion_service import (
+    UserDataDeletionService,
+)
 from seven.core.database import DatabaseConfig, DatabaseSessionManager
 from seven.core.database.repositories import (
     ConversationRepository,
-    MessageRepository,
     MemoryRepository,
+    MessageRepository,
 )
-
 from seven.core.events import EventBus
 from seven.core.integrations import IntegrationServiceManager
+from seven.core.integrations.background import (
+    BackgroundTaskQueue,
+    BackgroundWorkerIntegrationService,
+    BackgroundWorkerPool,
+    ProtectedBackgroundTaskEngine,
+)
+from seven.core.integrations.event_publisher import (
+    IntegrationEventPublisher,
+)
+from seven.core.integrations.scheduler.engine import ScheduledTaskEngine
+from seven.core.integrations.scheduler.protected_executor import (
+    ProtectedScheduledTaskExecutor,
+)
+from seven.core.integrations.scheduler.validation import (
+    DefaultScheduleValidator,
+)
+from seven.core.integrations.system import SystemInformationService
+from seven.core.integrations.workflows.agent_handler import (
+    WorkflowAgentActionHandler,
+)
+from seven.core.integrations.workflows.engine import WorkflowEngine
+from seven.core.integrations.workflows.event_engine import (
+    EventPublishingWorkflowEngine,
+)
+from seven.core.integrations.workflows.policy import (
+    WorkflowExecutionPolicy,
+)
+from seven.core.integrations.workflows.validation import (
+    DefaultWorkflowValidator,
+)
 from seven.core.logging import LoggerConfig, LoggerService
 from seven.core.runtime import RuntimeManager
 from seven.core.settings.settings_manager import SettingsManager
 from seven.core.settings.settings_store import SettingsStore
-
 from seven.core.voice.assistant import VoiceAssistant
 from seven.core.voice.exceptions import VoiceProviderUnavailableError
 from seven.core.voice.pipeline import VoicePipeline
-from seven.core.voice.providers.openai_provider import OpenAIVoiceProvider
-
-from seven.core.ai.configuration_coordinator import (
-    AIConfigurationCoordinator,
+from seven.core.voice.providers import (
+    FasterWhisperSTTProvider,
+    OpenAIVoiceProvider,
+    PiperTTSProvider,
 )
-
-from seven.core.integrations.system import SystemInformationService
+from seven.core.paths import application_paths
 
 def create_logger_config(
     config_manager: ConfigurationManager,
@@ -76,14 +113,18 @@ def create_ai_config(
     return config_manager.config.ai
 
 
+def get_ai_model(config_manager: ConfigurationManager) -> str:
+    """Resolve the configured model for autonomous reasoning."""
+    return config_manager.config.ai.model
+
+
 def create_database_config(
     config_manager: ConfigurationManager,
 ) -> DatabaseConfig:
-    """Create database configuration from application settings."""
-    return DatabaseConfig.from_storage_config(
-        config_manager.config.storage,
+    return DatabaseConfig(
+        data_directory=application_paths.data_dir,
+        database_name=config_manager.config.storage.database_name,
     )
-
 
 def get_ai_provider_mode(
     config_manager: ConfigurationManager,
@@ -221,6 +262,30 @@ def create_openai_voice_provider(
         api_key=config.api_key.get_secret_value(),
     )
 
+def create_faster_whisper_provider(
+    config_manager: ConfigurationManager,
+) -> FasterWhisperSTTProvider:
+    """Create local Faster-Whisper speech-to-text provider."""
+    config = config_manager.config.voice
+
+    return FasterWhisperSTTProvider(
+        model_size=config.stt_model,
+        device=config.stt_device,
+        compute_type=config.stt_compute_type,
+    )
+
+
+def create_piper_provider(
+    config_manager: ConfigurationManager,
+) -> PiperTTSProvider:
+    """Create local Piper text-to-speech provider."""
+    config = config_manager.config.voice
+
+    return PiperTTSProvider(
+        model_path=application_paths.piper_model_path,
+        length_scale=config.tts_length_scale,
+    )
+
 
 def create_provider_registry(
     ai_provider: AIProvider,
@@ -243,9 +308,9 @@ class SevenContainer(containers.DeclarativeContainer):
     # Configuration
     config_manager = providers.Singleton(
         ConfigurationManager,
-        config_path=Path("configs/app.yaml"),
+        config_path=application_paths.app_config_path,
         schema=AppConfig,
-        dotenv_path=Path(".env"),
+        dotenv_path=application_paths.dotenv_path,
     )
 
     # Logging and Events
@@ -268,7 +333,7 @@ class SevenContainer(containers.DeclarativeContainer):
     # Settings
     settings_store = providers.Singleton(
         SettingsStore,
-        path=Path("configs/settings.json"),
+        path=application_paths.settings_path,
     )
 
     settings_manager = providers.Singleton(
@@ -318,6 +383,10 @@ class SevenContainer(containers.DeclarativeContainer):
         MemoryConsolidator,
         message_service=message_service,
         memory_service=memory_service,
+    )
+
+    user_data_deletion_service = providers.Factory(
+        UserDataDeletionService,
     )
 
     # AI Configuration
@@ -407,6 +476,120 @@ class SevenContainer(containers.DeclarativeContainer):
         context_manager=conversation_context_manager,
     )
 
+    # Protected Agent Tool Execution
+    safety_policy_engine = providers.Singleton(
+        SafetyPolicyEngine,
+    )
+
+    tool_authorizer = providers.Singleton(
+        ToolAuthorizer,
+        policy_engine=safety_policy_engine,
+    )
+
+    confirmation_manager = providers.Singleton(
+        ConfirmationManager,
+    )
+
+    tool_registry = providers.Singleton(
+        ToolRegistry,
+    )
+
+    tool_execution_engine = providers.Singleton(
+        ToolExecutionEngine,
+        registry=tool_registry,
+        event_bus=event_bus,
+    )
+
+        # Protected Background Task Execution
+    background_task_queue = providers.Singleton(
+        BackgroundTaskQueue,
+    )
+
+    protected_background_executor = providers.Singleton(
+        ProtectedBackgroundTaskEngine,
+        tool_execution_engine=tool_execution_engine,
+        tool_authorizer=tool_authorizer,
+    )
+
+    background_worker_pool = providers.Singleton(
+        BackgroundWorkerPool,
+        task_queue=background_task_queue,
+        executor=protected_background_executor,
+        worker_count=3,
+    )
+
+    background_worker_integration_service = providers.Singleton(
+        BackgroundWorkerIntegrationService,
+        worker_pool=background_worker_pool,
+    )
+
+    reasoning_engine = providers.Factory(
+        ReasoningEngine,
+        ai_engine=ai_engine,
+        tool_execution_engine=tool_execution_engine,
+        model=providers.Callable(
+            get_ai_model,
+            config_manager,
+        ),
+        tool_authorizer=tool_authorizer,
+        confirmation_manager=confirmation_manager,
+    )
+
+        # Protected Scheduled Task Execution
+    protected_scheduled_task_executor = providers.Singleton(
+        ProtectedScheduledTaskExecutor,
+        tool_execution_engine=tool_execution_engine,
+        tool_authorizer=tool_authorizer,
+    )
+
+    schedule_validator = providers.Singleton(
+        DefaultScheduleValidator,
+    )
+
+    scheduled_task_engine = providers.Singleton(
+        ScheduledTaskEngine,
+        action_handler=protected_scheduled_task_executor,
+        validator=schedule_validator,
+    )
+
+        # Protected Workflow Execution
+    workflow_agent_action_handler = providers.Singleton(
+        WorkflowAgentActionHandler,
+        tool_engine=tool_execution_engine,
+        tool_registry=tool_registry,
+        tool_authorizer=tool_authorizer,
+        confirmation_manager=confirmation_manager,
+    )
+
+    workflow_validator = providers.Singleton(
+        DefaultWorkflowValidator,
+    )
+
+    workflow_execution_policy = providers.Singleton(
+        WorkflowExecutionPolicy,
+    )
+
+    workflow_engine = providers.Singleton(
+        WorkflowEngine,
+        action_handler=workflow_agent_action_handler,
+        validator=workflow_validator,
+        policy=workflow_execution_policy,
+    )
+
+    # Workflow Lifecycle Events
+    integration_event_publisher = providers.Singleton(
+        IntegrationEventPublisher,
+        event_bus=event_bus,
+    )
+
+    event_publishing_workflow_engine = providers.Singleton(
+        EventPublishingWorkflowEngine,
+        action_handler=workflow_agent_action_handler,
+        validator=workflow_validator,
+        event_publisher=integration_event_publisher,
+        policy=workflow_execution_policy,
+    )
+
     # AI Configuration Coordination
     ai_configuration_coordinator = providers.Singleton(
         AIConfigurationCoordinator,
@@ -422,10 +605,20 @@ class SevenContainer(containers.DeclarativeContainer):
         config_manager,
     )
 
+    faster_whisper_stt_provider = providers.Singleton(
+        create_faster_whisper_provider,
+        config_manager,
+    )
+
+    piper_tts_provider = providers.Singleton(
+        create_piper_provider,
+        config_manager,
+    )
+
     voice_pipeline = providers.Singleton(
         VoicePipeline,
-        stt_provider=openai_voice_provider,
-        tts_provider=openai_voice_provider,
+        stt_provider=faster_whisper_stt_provider,
+        tts_provider=piper_tts_provider,
     )
 
     voice_assistant = providers.Singleton(
@@ -443,6 +636,7 @@ class SevenContainer(containers.DeclarativeContainer):
         IntegrationServiceManager,
         services=providers.List(
             system_information_service,
+            background_worker_integration_service,
         ),
     )
 
@@ -461,6 +655,7 @@ class SevenContainer(containers.DeclarativeContainer):
         ),
     )
 
+
 def initialize_container(container: SevenContainer) -> None:
     """Start Seven through Runtime Manager."""
     container.runtime_manager().start()
@@ -468,8 +663,23 @@ def initialize_container(container: SevenContainer) -> None:
 
 
 
-def shutdown_container(container: SevenContainer) -> None:
-    """Stop Seven and release container resources."""
+
+def shutdown_container(
+    container: SevenContainer,
+    async_runner: Any | None = None,
+    *,
+    stop_runtime: bool = True,
+) -> None:
+    """Stop the runtime and release all container resources."""
+    import inspect
+
+    errors: list[Exception] = []
+
+    if stop_runtime:
+        try:
+            container.runtime_manager().stop()
+        except Exception as exc:
+            errors.append(exc)
 
     async def close_resources() -> None:
         resources = (
@@ -478,33 +688,36 @@ def shutdown_container(container: SevenContainer) -> None:
             ("database_session_manager", "dispose"),
         )
 
-        first_error: Exception | None = None
-
         for provider_name, method_name in resources:
-            resource_provider = getattr(
-                container,
-                provider_name,
-                None,
-            )
-
-            if resource_provider is None:
+            provider = getattr(container, provider_name, None)
+            if provider is None:
                 continue
 
             try:
-                resource = resource_provider()
-                cleanup = getattr(resource, method_name, None)
+                resource = provider()
+                method = getattr(resource, method_name, None)
 
-                if callable(cleanup):
-                    await cleanup()
+                if callable(method):
+                    result = method()
+                    if inspect.isawaitable(result):
+                        await result
 
-            except Exception as error:
-                if first_error is None:
-                    first_error = error
-
-        if first_error is not None:
-            raise first_error
+            except Exception as exc:
+                errors.append(exc)
 
     try:
-        asyncio.run(close_resources())
-    finally:
-        container.runtime_manager().stop()
+        if async_runner is not None:
+            async_runner.run(close_resources())
+        else:
+            asyncio.run(close_resources())
+    except Exception as exc:
+        errors.append(exc)
+
+    if len(errors) == 1:
+        raise errors[0]
+
+    if errors:
+        raise ExceptionGroup(
+            "Application shutdown encountered errors.",
+            errors,
+        )

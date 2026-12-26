@@ -118,10 +118,17 @@
                     <span class="nav-label">Settings</span>
                 </a>
 
-                <span class="nav-static" aria-disabled="true" title="Coming soon">
-                    <svg class="icon nav-icon" aria-hidden="true"><use href="#icon-info"/></svg>
+                <a
+                    href="#about"
+                    class="nav-item"
+                    data-nav-target="about"
+                >
+                    <span class="nav-indicator"></span>
+                    <svg class="icon nav-icon" aria-hidden="true">
+                        <use href="#icon-info"/>
+                    </svg>
                     <span class="nav-label">About</span>
-                </span>
+                </a>
             </nav>
 
             <div class="sidebar-bottom">
@@ -175,8 +182,7 @@
             >
                 <div class="welcome-section">
                     <h1>
-                        <span id="greeting-text">Good evening,</span>
-                        <span class="greeting-name">Malvin</span><span class="greeting-name">.</span>
+                        <span id="greeting-text">Good Evening</span>
                     </h1>
 
                     <p class="welcome-description">
@@ -195,38 +201,44 @@
                     </div>
                 </div>
 
-                <section class="panel quick-actions" aria-label="Quick actions">
-                    <div class="panel-header">
-                        <h2 class="panel-title"><span class="panel-slashes">//</span> Quick Actions</h2>
+                <details class="panel quick-actions" open>
+                    <summary class="panel-header">
+                        <h2 class="panel-title">
+                            <span class="panel-slashes">//</span> Quick Actions
+                        </h2>
                         <span class="panel-hint">
                             Press <kbd>Ctrl</kbd> + <kbd>K</kbd> for command palette
                         </span>
-                    </div>
+                        <svg class="icon panel-chevron" aria-hidden="true">
+                            <use href="#icon-chevron"/>
+                        </svg>
+                    </summary>
 
                     <div class="quick-actions-grid">
-                        <button type="button" class="quick-action" data-quick-prompt="Open my notes.">
+                        <button type="button" class="quick-action"
+                            data-quick-prompt="Summarize what I should focus on today.">
                             <svg class="icon" aria-hidden="true"><use href="#icon-file"/></svg>
-                            <span>Open Notes</span>
+                            <span>Daily Focus</span>
                         </button>
-                        <button type="button" class="quick-action" data-quick-prompt="Check the latest Bitcoin price.">
-                            <svg class="icon" aria-hidden="true"><use href="#icon-bitcoin"/></svg>
-                            <span>Check Crypto</span>
+
+                        <button type="button" class="quick-action"
+                            data-quick-prompt="Help me organize my tasks and priorities.">
+                            <svg class="icon" aria-hidden="true"><use href="#icon-calendar"/></svg>
+                            <span>Organize Tasks</span>
                         </button>
-                        <button type="button" class="quick-action" data-quick-prompt="What's the weather?">
-                            <svg class="icon" aria-hidden="true"><use href="#icon-weather"/></svg>
-                            <span>What's the weather?</span>
+
+                        <button type="button" class="quick-action"
+                            data-quick-prompt="Explain a topic to me step by step.">
+                            <svg class="icon" aria-hidden="true"><use href="#icon-brain"/></svg>
+                            <span>Learn Something</span>
                         </button>
-                        <button type="button" class="quick-action" data-quick-prompt="Show my memory.">
+
+                        <button type="button" class="quick-action"
+                            data-quick-prompt="Show my memory.">
                             <svg class="icon" aria-hidden="true"><use href="#icon-brain"/></svg>
                             <span>Show Memory</span>
                         </button>
-                        <button type="button" class="quick-action" data-quick-prompt="Open my calendar.">
-                            <svg class="icon" aria-hidden="true"><use href="#icon-calendar"/></svg>
-                            <span>Open Calendar</span>
-                        </button>
-                    </div>
-                </section>
-
+                    </div>                </details>
                 <div
                     class="conversation-area"
                     id="conversation"
@@ -351,21 +363,18 @@
                         </summary>
 
                         <div class="memory-overview">
-                            <div class="donut" style="--personal:62%; --conversations:90%">
-                                <svg class="icon" aria-hidden="true"><use href="#icon-brain"/></svg>
+                            <div class="donut">
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#icon-brain"/>
+                                </svg>
                             </div>
 
                             <div class="memory-info">
                                 <span class="memory-total-label">Total Memories</span>
-                                <strong class="memory-total" data-metric="memory-total">842 MB</strong>
-                                <ul class="legend">
-                                    <li><span class="legend-dot legend-personal"></span>Personal<b>62%</b></li>
-                                    <li><span class="legend-dot legend-conversations"></span>Conversations<b>28%</b></li>
-                                    <li><span class="legend-dot legend-others"></span>Others<b>10%</b></li>
-                                </ul>
+                                <strong class="memory-total" data-memory-stat="total">0</strong>
+                                <span class="memory-total-label">Stored memories</span>
                             </div>
-                        </div>
-                    </details>
+                        </div>                    </details>
 
                     <details class="panel" open>
                         <summary class="panel-header">
@@ -374,30 +383,185 @@
                         </summary>
 
                         <ul class="highlight-list">
-                            <li><svg class="icon icon-fill highlight-star" aria-hidden="true"><use href="#icon-star"/></svg>You have 3 new memories</li>
-                            <li><svg class="icon" aria-hidden="true"><use href="#icon-calendar"/></svg>1 event today</li>
-                            <li><svg class="icon" aria-hidden="true"><use href="#icon-trend"/></svg>BTC is +2.1%</li>
-                        </ul>
-                    </details>
-
-                    <section class="panel now-playing" aria-label="Currently playing">
-                        <span class="now-playing-art" aria-hidden="true"></span>
-                        <div class="now-playing-body">
-                            <span class="now-playing-label">Currently Playing</span>
-                            <strong class="now-playing-title">After Dark</strong>
-                            <span class="now-playing-artist">Mr.Kitty</span>
-                            <div class="now-playing-controls">
-                                <button type="button" aria-label="Previous track"><svg class="icon icon-fill"><use href="#icon-prev"/></svg></button>
-                                <button type="button" aria-label="Pause"><svg class="icon icon-fill"><use href="#icon-pause"/></svg></button>
-                                <button type="button" aria-label="Next track"><svg class="icon icon-fill"><use href="#icon-next"/></svg></button>
-                            </div>
-                        </div>
-                    </section>
+                            <li>
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#icon-brain"/>
+                                </svg>
+                                Your memory is stored locally.
+                            </li>
+                            <li>
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#icon-check"/>
+                                </svg>
+                                S7VEN is ready to assist.
+                            </li>
+                        </ul>                    </details>
                 </aside>
 
                 <footer class="workspace-footer">
                     <span>S7VEN IS A PRIVATE AI SYSTEM.</span>
                     <span>BUILT FOR YOU.</span>
+                </footer>
+            </section>
+
+            
+            <!-- CONVERSATIONS PAGE -->
+            <section
+                class="workspace conversations-page page"
+                id="conversations-page"
+                data-page="conversations"
+                aria-label="Conversation history"
+                hidden
+            >
+                <div class="conversations-header">
+                    <div>
+                        <span class="section-label">CHAT HISTORY</span>
+                        <h1 class="conversations-title">CONVERSATIONS<span>.</span></h1>
+                        <p class="conversations-description">
+                            Access and manage your previous conversations.
+                        </p>
+                    </div>
+
+                    <button
+                        type="button"
+                        class="conversation-new-button"
+                        id="conversation-new"
+                    >
+                        + NEW CONVERSATION
+                    </button>
+                </div>
+
+                <div class="conversations-layout">
+                    <!-- Conversation list -->
+                    <aside class="conversation-list-panel">
+                        <div class="conversation-list-heading">
+                            <h2>YOUR CONVERSATIONS</h2>
+                            <span id="conversation-list-count">0 RECORDS</span>
+                        </div>
+
+                        <label class="visually-hidden" for="conversation-search">
+                            Search conversations
+                        </label>
+
+                        <input
+                            type="search"
+                            id="conversation-search"
+                            class="conversation-search"
+                            placeholder="Search conversations..."
+                            autocomplete="off"
+                        >
+
+                        <div
+                            class="conversation-list"
+                            id="conversation-list"
+                            aria-live="polite"
+                        >
+                            <div
+                                class="conversation-empty-state"
+                                id="conversation-empty-state"
+                            >
+                                <span aria-hidden="true">7</span>
+                                <h3>NO CONVERSATIONS</h3>
+                                <p>Your conversation history will appear here.</p>
+                            </div>
+                        </div>
+                    </aside>
+
+                    <!-- Selected conversation -->
+                    <section
+                        class="conversation-detail-panel"
+                        aria-label="Selected conversation"
+                    >
+                        <header class="conversation-detail-header">
+                            <div>
+                                <span class="section-label">ACTIVE SESSION</span>
+                                <h2 id="active-conversation-title">
+                                    NO CONVERSATION SELECTED
+                                </h2>
+                            </div>
+
+                            <div class="conversation-management">
+                                <button
+                                    type="button"
+                                    id="conversation-rename"
+                                    disabled
+                                >
+                                    RENAME
+                                </button>
+
+                                <button
+                                    type="button"
+                                    id="conversation-delete"
+                                    disabled
+                                >
+                                    DELETE
+                                </button>
+                            </div>
+                        </header>
+
+                        <div
+                            class="conversation-history"
+                            id="conversation-history"
+                            aria-live="polite"
+                            aria-label="Conversation messages"
+                        >
+                            <div class="conversation-detail-empty">
+                                <span aria-hidden="true">7</span>
+                                <h3>READY WHEN YOU ARE.</h3>
+                                <p>
+                                    Select a conversation from the list
+                                    or start a new one.
+                                </p>
+                            </div>
+                        </div>
+
+                        <form
+                            class="composer conversation-composer"
+                            id="history-message-form"
+                            aria-label="Continue conversation"
+                        >
+                            <div class="composer-input-wrapper">
+                                <div class="composer-field">
+                                    <textarea
+                                        id="history-message-input"
+                                        name="message"
+                                        placeholder="Continue this conversation..."
+                                        rows="1"
+                                        maxlength="4000"
+                                        aria-label="Continue conversation with S7VEN"
+                                        autocomplete="off"
+                                        disabled
+                                    ></textarea>
+                                </div>
+
+                                <div class="composer-meta">
+                                    <span>ENTER TO SEND · SHIFT + ENTER FOR NEW LINE</span>
+                                    <span id="history-character-counter">
+                                        0 / 4000
+                                    </span>
+                                </div>
+                            </div>
+
+                            <button
+                                class="send-button"
+                                id="history-send-button"
+                                type="submit"
+                                aria-label="Send message"
+                                disabled
+                            >
+                                <span class="send-button-icon" aria-hidden="true">
+                                    <svg class="icon icon-fill">
+                                        <use href="#icon-send"/>
+                                    </svg>
+                                </span>
+                            </button>
+                        </form>
+                    </section>
+                </div>
+
+                <footer class="workspace-footer">
+                    <span>S7VEN CONVERSATION SYSTEM.</span>
+                    <span>YOUR DATA. YOUR CONTROL.</span>
                 </footer>
             </section>
 
@@ -422,11 +586,7 @@
                 </div>
 
                 <div class="settings-layout">
-
-                    <nav
-                        class="settings-navigation"
-                        aria-label="Settings categories"
-                    >
+                    <nav class="settings-navigation" aria-label="Settings categories">
                         <a
                             href="#general"
                             class="settings-nav-item active"
@@ -448,7 +608,6 @@
                     </nav>
 
                     <div class="settings-content">
-
                         <!-- GENERAL -->
                         <section
                             class="settings-section"
@@ -466,21 +625,12 @@
                             <div class="settings-group">
                                 <div class="setting-item">
                                     <div class="setting-info">
-                                        <label for="language-setting">
-                                            LANGUAGE
-                                        </label>
-                                        <p>
-                                            Choose your preferred interface
-                                            language.
-                                        </p>
+                                        <label for="language-setting">LANGUAGE</label>
+                                        <p>Application interface language.</p>
                                     </div>
 
-                                    <select
-                                        id="language-setting"
-                                        name="language"
-                                    >
-                                        <option value="en">English</option>
-                                        <option value="id">Bahasa Indonesia</option>
+                                    <select id="language-setting" name="language">
+                                        <option value="en" selected>English</option>
                                     </select>
                                 </div>
 
@@ -490,7 +640,7 @@
                                             LAUNCH ON STARTUP
                                         </label>
                                         <p>
-                                            Start S7VEN when your computer
+                                            Start S7VEN automatically when your computer
                                             starts.
                                         </p>
                                     </div>
@@ -525,40 +675,22 @@
                                         <label for="theme-setting">
                                             INTERFACE THEME
                                         </label>
-                                        <p>
-                                            Select the application color theme.
-                                        </p>
+                                        <p>Current application color theme.</p>
                                     </div>
 
-                                    <select
-                                        id="theme-setting"
-                                        name="theme"
-                                    >
-                                        <option value="light">Light</option>
-                                        <option value="dark">Dark</option>
-                                        <option value="system">System Default</option>
+                                    <select id="theme-setting" name="theme">
+                                        <option value="light" selected>Light</option>
                                     </select>
                                 </div>
 
                                 <div class="setting-item">
                                     <div class="setting-info">
-                                        <label for="font-size-setting">
-                                            TEXT SIZE
-                                        </label>
-                                        <p>
-                                            Adjust the interface text size.
-                                        </p>
+                                        <label for="font-size-setting">TEXT SIZE</label>
+                                        <p>Current interface text size.</p>
                                     </div>
 
-                                    <select
-                                        id="font-size-setting"
-                                        name="font_size"
-                                    >
-                                        <option value="small">Small</option>
-                                        <option value="medium" selected>
-                                            Medium
-                                        </option>
-                                        <option value="large">Large</option>
+                                    <select id="font-size-setting" name="font_size">
+                                        <option value="medium" selected>Medium</option>
                                     </select>
                                 </div>
                             </div>
@@ -582,48 +714,48 @@
                             <div class="settings-group">
                                 <div class="setting-item">
                                     <div class="setting-info">
-                                        <span class="setting-label">
-                                            APPLICATION
-                                        </span>
-                                        <p>S7VEN Personal AI System</p>
+                                        <span class="setting-label">APPLICATION</span>
+                                        <p>Your personal AI companion.</p>
                                     </div>
-
-                                    <span class="setting-value">
-                                        S7VEN
-                                    </span>
+                                    <span class="setting-value">S7VEN</span>
                                 </div>
 
                                 <div class="setting-item">
                                     <div class="setting-info">
-                                        <span class="setting-label">
-                                            VERSION
-                                        </span>
+                                        <span class="setting-label">PLATFORM</span>
+                                        <p>Application environment.</p>
+                                    </div>
+                                    <span class="setting-value">WINDOWS DESKTOP</span>
+                                </div>
+
+                                <div class="setting-item">
+                                    <div class="setting-info">
+                                        <span class="setting-label">VERSION</span>
                                         <p>Current application build.</p>
                                     </div>
-
-                                    <span class="setting-value">
-                                        BUILD 001
-                                    </span>
+                                    <span class="setting-value">BUILD 001</span>
                                 </div>
 
                                 <div class="setting-item">
                                     <div class="setting-info">
-                                        <span class="setting-label">
-                                            RUNTIME STATUS
-                                        </span>
+                                        <span class="setting-label">AI PROVIDER SUPPORT</span>
+                                        <p>Flexible AI provider configuration.</p>
+                                    </div>
+                                    <span class="setting-value">LOCAL / CLOUD</span>
+                                </div>
+
+                                <div class="setting-item">
+                                    <div class="setting-info">
+                                        <span class="setting-label">RUNTIME STATUS</span>
                                         <p>Python backend connection.</p>
                                     </div>
-
                                     <span
                                         class="setting-value"
                                         id="settings-runtime-status"
-                                    >
-                                        INITIALIZING
-                                    </span>
+                                    >INITIALIZING</span>
                                 </div>
                             </div>
                         </section>
-
                     </div>
                 </div>
 
@@ -659,7 +791,6 @@
                     <span>BUILT FOR YOU.</span>
                 </footer>
             </section>
-
 
             <!-- MEMORY PAGE -->
             <section
@@ -881,9 +1012,295 @@
                 </footer>
             </section>
 
+            <!-- ABOUT PAGE -->
+            <section
+                class="workspace about-page page"
+                id="about-page"
+                data-page="about"
+                aria-label="About S7VEN"
+                hidden
+            >
+                <div class="settings-header">
+                    <div>
+                        <span class="section-label">SYSTEM INFORMATION</span>
+                        <h1 class="settings-title">ABOUT<span>.</span></h1>
+                        <p class="settings-description">
+                            Learn more about your personal AI companion.
+                        </p>
+                    </div>
+
+                    <span class="settings-version">S7VEN / 001</span>
+                </div>
+
+                <div class="settings-content">
+
+                    <!-- OVERVIEW -->
+                    <section class="settings-section">
+                        <div class="settings-section-heading">
+                            <span class="settings-section-index">01</span>
+                            <div>
+                                <h2>ABOUT S7VEN</h2>
+                                <p>Your private AI companion.</p>
+                            </div>
+                        </div>
+
+                        <div class="settings-group">
+                            <div class="setting-item">
+                                <div class="setting-info">
+                                    <label>S7VEN</label>
+                                    <p>
+                                        S7VEN is a personal AI companion
+                                        designed to help you think, learn,
+                                        organize information, and manage
+                                        everyday tasks.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div class="setting-item">
+                                <div class="setting-info">
+                                    <label>OUR PURPOSE</label>
+                                    <p>
+                                        Build a capable, personal, and
+                                        privacy-conscious AI system that
+                                        gives users greater control over
+                                        their data and digital experience.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div class="setting-item">
+                                <div class="setting-info">
+                                    <label>CORE PRINCIPLES</label>
+                                    <p>
+                                        Privacy · Personalization ·
+                                        User Control · Extensibility
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- RESOURCES -->
+                    <section class="settings-section">
+                        <div class="settings-section-heading">
+                            <span class="settings-section-index">02</span>
+                            <div>
+                                <h2>RESOURCES & LINKS</h2>
+                                <p>Explore the S7VEN project.</p>
+                            </div>
+                        </div>
+
+                        <div class="settings-group">
+                            <div class="setting-item">
+                                <div class="setting-info">
+                                    <label>DOCUMENTATION</label>
+                                    <p>
+                                        Learn how to install, configure,
+                                        and use S7VEN.
+                                    </p>
+                                </div>
+                                <a
+                                    class="setting-value"
+                                    href="YOUR_DOCUMENTATION_URL"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >OPEN DOCUMENTATION ↗</a>
+                            </div>
+
+                            <div class="setting-item">
+                                <div class="setting-info">
+                                    <label>X / TWITTER</label>
+                                    <p>Follow project updates and announcements.</p>
+                                </div>
+                                <a
+                                    class="setting-value"
+                                    href="https://x.com/s7venai"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >VISIT X ↗</a>
+                            </div>
+
+                            <div class="setting-item">
+                                <div class="setting-info">
+                                    <label>OFFICIAL WEBSITE</label>
+                                    <p>Discover more about S7VEN.</p>
+                                </div>
+                                <a
+                                    class="setting-value"
+                                    href="https://s7ven-nine.vercel.app/index.html"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >VISIT WEBSITE ↗</a>
+                            </div>
+
+                            <div class="setting-item">
+                                <div class="setting-info">
+                                    <label>GITHUB</label>
+                                    <p>Explore the source code and development.</p>
+                                </div>
+                                <a
+                                    class="setting-value"
+                                    href="https://github.com/m4yourlive/s7ven"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >VIEW REPOSITORY ↗</a>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- ROADMAP -->
+                    <section class="settings-section">
+                        <div class="settings-section-heading">
+                            <span class="settings-section-index">03</span>
+                            <div>
+                                <h2>FUTURE DIRECTION</h2>
+                                <p>The long-term vision for S7VEN.</p>
+                            </div>
+                        </div>
+
+                        <div class="settings-group">
+                            <div class="setting-item">
+                                <div class="setting-info">
+                                    <label>01 / INTELLIGENCE</label>
+                                    <p>
+                                        Improve reasoning, multi-model
+                                        support, and autonomous assistance.
+                                    </p>
+                                </div>
+                                <span class="setting-value">PLANNED</span>
+                            </div>
+
+                            <div class="setting-item">
+                                <div class="setting-info">
+                                    <label>02 / PERSONAL MEMORY</label>
+                                    <p>
+                                        Develop more capable memory,
+                                        contextual understanding, and
+                                        personalization.
+                                    </p>
+                                </div>
+                                <span class="setting-value">IN DEVELOPMENT</span>
+                            </div>
+
+                            <div class="setting-item">
+                                <div class="setting-info">
+                                    <label>03 / INTEGRATIONS</label>
+                                    <p>
+                                        Expand tools, workflows,
+                                        automation, and external
+                                        application integrations.
+                                    </p>
+                                </div>
+                                <span class="setting-value">PLANNED</span>
+                            </div>
+
+                            <div class="setting-item">
+                                <div class="setting-info">
+                                    <label>04 / VOICE & DEVICES</label>
+                                    <p>
+                                        Improve voice interaction and
+                                        explore dedicated hardware
+                                        and device connectivity.
+                                    </p>
+                                </div>
+                                <span class="setting-value">LONG-TERM</span>
+                            </div>
+
+                            <div class="setting-item">
+                                <div class="setting-info">
+                                    <label>05 / ECOSYSTEM</label>
+                                    <p>
+                                        Build a more extensible
+                                        personal AI ecosystem.
+                                    </p>
+                                </div>
+                                <span class="setting-value">LONG-TERM</span>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+
+                <footer class="workspace-footer">
+                    <span>S7VEN — YOUR PRIVATE AI COMPANION.</span>
+                    <span>BUILT FOR THE FUTURE.</span>
+                </footer>
+            </section>
 
         </main>
     </div>
+
+    <!-- Tool Approval Dialog -->
+    <section
+        class="approval-overlay"
+        id="approval-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="approval-title"
+        aria-describedby="approval-description"
+        aria-hidden="true"
+        hidden
+    >
+        <div class="approval-dialog">
+            <div class="approval-header">
+                <span class="approval-eyebrow">SECURITY / ACTION REQUIRED</span>
+                <span class="approval-status" id="approval-status">
+                    PENDING
+                </span>
+            </div>
+
+            <div class="approval-content">
+                <div class="approval-icon" aria-hidden="true">!</div>
+
+                <h2 id="approval-title">ACTION APPROVAL<span>.</span></h2>
+
+                <p id="approval-description">
+                    S7VEN is requesting permission to execute this action.
+                    Review the details before continuing.
+                </p>
+
+                <div class="approval-tool">
+                    <span class="approval-field-label">REQUESTED TOOL</span>
+                    <strong id="approval-tool-name">Unknown tool</strong>
+                </div>
+
+                <div class="approval-arguments">
+                    <span class="approval-field-label">ACTION PARAMETERS</span>
+                    <pre id="approval-arguments-content">No parameters provided.</pre>
+                </div>
+
+                <p
+                    class="approval-error"
+                    id="approval-error"
+                    role="alert"
+                    hidden
+                ></p>
+            </div>
+
+            <div class="approval-actions">
+                <button
+                    type="button"
+                    class="approval-reject"
+                    id="approval-reject"
+                >
+                    REJECT
+                </button>
+
+                <button
+                    type="button"
+                    class="approval-approve"
+                    id="approval-approve"
+                >
+                    APPROVE ACTION
+                </button>
+            </div>
+
+            <div class="approval-footer">
+                <span> S7VEN SAFETY CONTROL </span>
+                <span>USER AUTHORIZATION REQUIRED</span>
+            </div>
+        </div>
+    </section>
 
     <script src="assets/js/app.js"></script>
 

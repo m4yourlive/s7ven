@@ -3,7 +3,7 @@
 
 import re
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from seven.core.database.models import Memory
@@ -18,6 +18,35 @@ class MemoryRepository(BaseRepository[Memory]):
     def __init__(self, session: AsyncSession) -> None:
         """Initialize the memory repository."""
         super().__init__(session, Memory)
+
+    async def get_statistics(self) -> dict[str, int]:
+        """Return aggregate statistics for persistent memories."""
+        total = await self.count()
+
+        statement = select(
+            func.count(func.distinct(Memory.category)),
+            func.coalesce(
+                func.sum(func.length(Memory.content)),
+                0,
+            ),
+        )
+
+        result = await self.session.execute(statement)
+        categories, _ = result.one()
+
+        content_statement = select(Memory.content)
+        content_result = await self.session.execute(content_statement)
+
+        storage_bytes = sum(
+            len(content.encode("utf-8"))
+            for (content,) in content_result.all()
+        )
+
+        return {
+            "total": total,
+            "categories": categories,
+            "storage_bytes": storage_bytes,
+        }
 
     async def create(
         self,
@@ -57,7 +86,11 @@ class MemoryRepository(BaseRepository[Memory]):
         statement = (
             select(Memory)
             .where(Memory.category == category)
-            .order_by(Memory.importance.desc(), Memory.created_at.desc())
+            .order_by(
+                Memory.importance.desc(),
+                Memory.created_at.desc(),
+                Memory.id.desc(),
+            )
             .offset(offset)
         )
 
@@ -76,7 +109,9 @@ class MemoryRepository(BaseRepository[Memory]):
     ) -> list[Memory]:
         """Retrieve memories above a minimum importance threshold."""
         if not 0.0 <= min_importance <= 1.0:
-            raise ValueError("Minimum importance must be between 0.0 and 1.0.")
+            raise ValueError(
+                "Minimum importance must be between 0.0 and 1.0."
+            )
 
         if limit < 1:
             raise ValueError("Limit must be greater than zero.")
@@ -84,7 +119,11 @@ class MemoryRepository(BaseRepository[Memory]):
         statement = (
             select(Memory)
             .where(Memory.importance >= min_importance)
-            .order_by(Memory.importance.desc(), Memory.created_at.desc())
+            .order_by(
+                Memory.importance.desc(),
+                Memory.created_at.desc(),
+                Memory.id.desc(),
+            )
             .limit(limit)
         )
 
@@ -132,6 +171,7 @@ class MemoryRepository(BaseRepository[Memory]):
             .order_by(
                 Memory.importance.desc(),
                 Memory.created_at.desc(),
+                Memory.id.desc(),
             )
             .limit(limit)
         )

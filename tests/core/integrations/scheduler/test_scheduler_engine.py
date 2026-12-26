@@ -1,5 +1,6 @@
 
 from datetime import datetime, timezone
+from threading import get_ident
 from unittest.mock import AsyncMock
 
 import pytest
@@ -152,3 +153,37 @@ async def test_engine_rejects_missing_dependencies():
 
     with pytest.raises(ValueError):
         ScheduledTaskEngine(object(), None)
+
+
+@pytest.mark.asyncio
+async def test_engine_offloads_synchronous_handler(task, validator):
+    loop_thread = get_ident()
+    handler_threads = []
+
+    class SynchronousHandler:
+        def execute(self, action, parameters):
+            handler_threads.append(get_ident())
+            return "completed"
+
+    engine = ScheduledTaskEngine(SynchronousHandler(), validator)
+    result = await engine.execute(task)
+
+    assert result.status is ScheduledTaskStatus.COMPLETED
+    assert handler_threads
+    assert handler_threads[0] != loop_thread
+
+
+@pytest.mark.asyncio
+async def test_engine_offloads_synchronous_validator(task):
+    loop_thread = get_ident()
+    validator_threads = []
+
+    class SynchronousValidator:
+        def validate(self, scheduled_task):
+            validator_threads.append(get_ident())
+
+    engine = ScheduledTaskEngine(AsyncMock(), SynchronousValidator())
+    await engine.execute(task)
+
+    assert validator_threads
+    assert validator_threads[0] != loop_thread

@@ -2,16 +2,16 @@
 """Tests for automatic profile integration in the frontend bridge."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 
 import seven.gui.bridge as bridge_module
-from seven.gui.bridge import FrontendBridge
 from seven.core.conversations.user_profile_contracts import (
     UserPreference,
     UserProfile,
 )
+from seven.gui.bridge import FrontendBridge
 
 
 class FakeNestedTransaction:
@@ -77,11 +77,14 @@ class FakeMemoryConsolidator:
         )
 
 
-def build_bridge(
-    monkeypatch,
-    *,
-    profile_service,
-):
+def assert_two_commits(session):
+    """Verify the initial and final persistence commits."""
+    session.commit.assert_has_awaits([call(), call()])
+    assert session.commit.await_count == 2
+    session.rollback.assert_not_awaited()
+
+
+def build_bridge(monkeypatch, *, profile_service):
     """Build a bridge with mocked database and AI dependencies."""
     session = FakeSession()
     session_manager = FakeSessionManager(session)
@@ -216,8 +219,7 @@ async def test_bridge_extracts_and_passes_user_profile(
     )
 
     assert components["session"].nested_transaction_count == 2
-    components["session"].commit.assert_awaited_once()
-    components["session"].rollback.assert_not_awaited()
+    assert_two_commits(components["session"])
 
 
 @pytest.mark.asyncio
@@ -247,8 +249,7 @@ async def test_bridge_continues_without_profile_when_extraction_fails(
     assert pipeline_call.kwargs["user_profile"] is None
 
     components["pipeline"].generate.assert_awaited_once()
-    components["session"].commit.assert_awaited_once()
-    components["session"].rollback.assert_not_awaited()
+    assert_two_commits(components["session"])
 
 
 @pytest.mark.asyncio
@@ -288,4 +289,4 @@ async def test_bridge_uses_profile_for_new_conversations(
     pipeline_call = components["pipeline"].generate.await_args
 
     assert pipeline_call.kwargs["user_profile"] is profile
-    components["session"].commit.assert_awaited_once()
+    assert_two_commits(components["session"])

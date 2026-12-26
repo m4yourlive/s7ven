@@ -1,6 +1,11 @@
 
 "use strict";
 
+document.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+});
+
+
 /* =========================================
    CONSTANTS
 ========================================= */
@@ -8,6 +13,8 @@
 const MAX_MESSAGE_LENGTH = 4000;
 const MAX_COMPOSER_HEIGHT = 150;
 const CHARACTER_WARNING_THRESHOLD = 0.9;
+const APPROVAL_POLL_INTERVAL = 1000;
+const CONVERSATION_LIMIT = 100;
 
 /* =========================================
    DOM ELEMENTS
@@ -19,20 +26,14 @@ const messageForm = document.getElementById("message-form");
 const conversation = document.getElementById("conversation");
 const systemStatus = document.querySelector(".system-status");
 
-const characterCounter = document.getElementById(
-    "character-counter"
-);
+const characterCounter = document.getElementById("character-counter");
 
-const navigationItems = document.querySelectorAll(
-    "[data-nav-target]"
-);
-
+const navigationItems = document.querySelectorAll("[data-nav-target]");
 const pages = document.querySelectorAll("[data-page]");
 
 const settingsNavigationItems = document.querySelectorAll(
     "[data-settings-target]"
 );
-
 const settingsSections = document.querySelectorAll(
     "[data-settings-section]"
 );
@@ -43,6 +44,50 @@ const topbarOverline = document.querySelector(".topbar-overline");
 const voiceButton = document.getElementById("voice-button");
 const voiceStatus = document.getElementById("voice-status");
 
+/* Conversations page */
+
+const conversationNewButton = document.getElementById(
+    "conversation-new"
+);
+const conversationSearchInput = document.getElementById(
+    "conversation-search"
+);
+const conversationList = document.getElementById(
+    "conversation-list"
+);
+const conversationListCount = document.getElementById(
+    "conversation-list-count"
+);
+const conversationEmptyState = document.getElementById(
+    "conversation-empty-state"
+);
+
+const activeConversationTitle = document.getElementById(
+    "active-conversation-title"
+);
+const conversationRenameButton = document.getElementById(
+    "conversation-rename"
+);
+const conversationDeleteButton = document.getElementById(
+    "conversation-delete"
+);
+const conversationHistory = document.getElementById(
+    "conversation-history"
+);
+
+const historyMessageForm = document.getElementById(
+    "history-message-form"
+);
+const historyMessageInput = document.getElementById(
+    "history-message-input"
+);
+const historySendButton = document.getElementById(
+    "history-send-button"
+);
+const historyCharacterCounter = document.getElementById(
+    "history-character-counter"
+);
+
 /* =========================================
    APPLICATION STATE
 ========================================= */
@@ -50,12 +95,71 @@ const voiceStatus = document.getElementById("voice-status");
 let bridgeReady = false;
 let isProcessing = false;
 let bridgeInitializationPromise = null;
+
+let homeConversationId = null;
+
+let activeConversationId = null;
+let activeConversationTitleValue = "New Conversation";
+let conversations = [];
+let conversationLoadRequestId = 0;
+let conversationSearchTimeout = null;
+let isConversationLoading = false;
+let isHistoryProcessing = false;
+
 let mediaRecorder = null;
 let audioStream = null;
 let audioChunks = [];
 let isRecording = false;
 let isVoiceProcessing = false;
 let currentVoiceAudio = null;
+let previousNetworkSample = null;
+
+/* =========================================
+   TOOL APPROVAL STATE
+========================================= */
+
+let approvalPollTimer = null;
+let approvalPollInProgress = false;
+let approvalResolutionInProgress = false;
+let activeApprovalRequestId = null;
+let lastApprovalPollError = null;
+
+/* =========================================
+   SHARED HELPERS
+========================================= */
+
+function getBridgeAPI() {
+    return window.pywebview?.api || null;
+}
+
+function setElementText(element, value) {
+    if (element) {
+        element.textContent = String(value ?? "");
+    }
+}
+
+function showError(error, fallback = "An unexpected error occurred.") {
+    const message = error?.message || fallback;
+    console.error(message, error);
+    return message;
+}
+
+function formatConversationDate(value) {
+    if (!value) {
+        return "";
+    }
+
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) {
+        return "";
+    }
+
+    return new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+    }).format(date);
+}
 
 /* =========================================
    PAGE NAVIGATION
@@ -78,9 +182,13 @@ function setActivePage(target) {
     });
 
     if (topbarOverline) {
-        topbarOverline.textContent = target === "settings"
-            ? "PREFERENCES"
-            : "WORKSPACE";
+        const overlines = {
+            settings: "PREFERENCES",
+            about: "SYSTEM INFORMATION",
+        };
+
+        topbarOverline.textContent =
+            overlines[target] || "WORKSPACE";
     }
 
     return true;
@@ -91,12 +199,7 @@ function setActiveNavigation(target) {
         (item) => item.dataset.navTarget === target
     );
 
-    if (!selectedItem) {
-        return false;
-    }
-
-    // Validate and activate the page first.
-    if (!setActivePage(target)) {
+    if (!selectedItem || !setActivePage(target)) {
         return false;
     }
 
@@ -120,6 +223,13 @@ function setActiveNavigation(target) {
         }
     }
 
+    if (target === "conversations" && bridgeReady) {
+        loadConversations();
+    }
+
+    if (target === "memory" && bridgeReady) {
+        loadMemories();
+    }
     return true;
 }
 
@@ -130,11 +240,9 @@ function initializeNavigation() {
 
             const target = item.dataset.navTarget;
 
-            if (!target) {
-                return;
+            if (target) {
+                setActiveNavigation(target);
             }
-
-            setActiveNavigation(target);
         });
     });
 
@@ -168,12 +276,10 @@ function setActiveSettingsSection(target) {
         const isActive = item === selectedItem;
 
         item.classList.toggle("active", isActive);
-
-        if (isActive) {
-            item.setAttribute("aria-current", "true");
-        } else {
-            item.removeAttribute("aria-current");
-        }
+        item.setAttribute(
+            "aria-current",
+            isActive ? "true" : "false"
+        );
     });
 
     settingsSections.forEach((section) => {
@@ -191,11 +297,9 @@ function initializeSettingsNavigation() {
 
             const target = item.dataset.settingsTarget;
 
-            if (!target) {
-                return;
+            if (target) {
+                setActiveSettingsSection(target);
             }
-
-            setActiveSettingsSection(target);
         });
     });
 
@@ -210,38 +314,232 @@ function initializeSettingsNavigation() {
     }
 }
 
+/* =========================================
+   SETTINGS MANAGEMENT
+========================================= */
+
+const settingsSaveButton = document.getElementById("settings-save");
+const settingsResetButton = document.getElementById("settings-reset");
+const settingsSaveStatus = document.getElementById("settings-save-status");
+const startupSetting = document.getElementById("startup-setting");
+
+let savedSettings = null;
+let isSettingsSaving = false;
+
+function getSettingsValues() {
+    return {
+        launch_on_startup: Boolean(startupSetting?.checked),
+    };
+}
+
+function setSettingsValues(settings) {
+    if (startupSetting) {
+        startupSetting.checked = Boolean(
+            settings.launch_on_startup
+        );
+    }
+}
+
+function hasUnsavedSettings() {
+    if (!savedSettings) {
+        return false;
+    }
+
+    return (
+        JSON.stringify(getSettingsValues()) !==
+        JSON.stringify(savedSettings)
+    );
+}
+
+function updateSettingsStatus(message = null) {
+    if (!settingsSaveStatus) {
+        return;
+    }
+
+    if (message) {
+        settingsSaveStatus.textContent = message;
+        return;
+    }
+
+    settingsSaveStatus.textContent = hasUnsavedSettings()
+        ? "Unsaved Changes"
+        : "All Changes Saved";
+}
+
+function updateSettingsButtons() {
+    const unsaved = hasUnsavedSettings();
+
+    if (settingsSaveButton) {
+        settingsSaveButton.disabled = (
+            !bridgeReady ||
+            !unsaved ||
+            isSettingsSaving
+        );
+    }
+
+    if (settingsResetButton) {
+        settingsResetButton.disabled = (
+            !unsaved ||
+            isSettingsSaving
+        );
+    }
+
+    updateSettingsStatus();
+}
+
+async function loadSettings() {
+    if (!bridgeReady) {
+        return false;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.get_settings !== "function") {
+        updateSettingsStatus("Settings service unavailable.");
+        return false;
+    }
+
+    try {
+        const result = await api.get_settings();
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to load settings."
+            );
+        }
+
+        setSettingsValues(result);
+
+        savedSettings = getSettingsValues();
+
+        updateSettingsButtons();
+
+        return true;
+
+    } catch (error) {
+        showError(error, "Unable to load settings.");
+        updateSettingsStatus("Failed to Load Settings.");
+        return false;
+    }
+}
+
+function resetSettings() {
+    if (!savedSettings || isSettingsSaving) {
+        return;
+    }
+
+    setSettingsValues(savedSettings);
+    updateSettingsButtons();
+}
+
+async function saveSettings() {
+    if (
+        !bridgeReady ||
+        !hasUnsavedSettings() ||
+        isSettingsSaving
+    ) {
+        return false;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.save_settings !== "function") {
+        updateSettingsStatus("Settings service unavailable.");
+        return false;
+    }
+
+    isSettingsSaving = true;
+    updateSettingsButtons();
+    updateSettingsStatus("Saving Changes...");
+
+    try {
+        const result = await api.save_settings(
+            getSettingsValues()
+        );
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to save settings."
+            );
+        }
+
+        savedSettings = getSettingsValues();
+
+        setSettingsValues(result);
+
+        savedSettings = getSettingsValues();
+
+        updateSettingsButtons();
+        updateSettingsStatus("Changes Saved Successfully.");
+
+        return true;
+
+    } catch (error) {
+        showError(error, "Unable to save settings.");
+        updateSettingsStatus("Failed to Save Changes.");
+        return false;
+
+    } finally {
+        isSettingsSaving = false;
+        updateSettingsButtons();
+    }
+}
+
+function initializeSettingsInterface() {
+    startupSetting?.addEventListener(
+        "change",
+        updateSettingsButtons
+    );
+
+    settingsSaveButton?.addEventListener(
+        "click",
+        saveSettings
+    );
+
+    settingsResetButton?.addEventListener(
+        "click",
+        resetSettings
+    );
+
+    updateSettingsButtons();
+}
 
 /* =========================================
-   MEMORY SEARCH & CATEGORY FILTERING
+   MEMORY MANAGEMENT
 ========================================= */
 
 const memoryList = document.getElementById("memory-list");
-
-const memorySearchInput = document.getElementById(
-    "memory-search"
-);
+const memorySearchInput = document.getElementById("memory-search");
 
 const memoryCategoryButtons = document.querySelectorAll(
     "[data-memory-filter]"
 );
 
-const memoryCount = document.querySelector(
-    "[data-memory-count]"
-);
-
+const memoryCount = document.querySelector("[data-memory-count]");
 const memoryTotalStat = document.querySelector(
     '[data-memory-stat="total"]'
 );
-
-const memoryEmptyState = document.getElementById(
-    "memory-empty-state"
+const memoryCategoriesStat = document.querySelector(
+    '[data-memory-stat="categories"]'
+);
+const memoryStorageStat = document.querySelector(
+    '[data-memory-stat="storage"]'
 );
 
-const memoryEmptyTitle = memoryEmptyState?.querySelector("h3");
-const memoryEmptyDescription = memoryEmptyState?.querySelector("p");
+const memoryEmptyState = document.getElementById("memory-empty-state");
+const memoryDetailPanel = document.querySelector(
+    ".memory-detail-panel"
+);
 
+const MEMORY_LIMIT = 100;
+
+let memories = [];
+let selectedMemoryId = null;
 let activeMemoryCategory = "all";
 let memorySearchQuery = "";
+let memoryLoadRequestId = 0;
+let isMemoryLoading = false;
+let deletingMemoryIds = new Set();
 
 const DEFAULT_MEMORY_EMPTY_STATE = {
     title: "NO MEMORIES FOUND",
@@ -255,19 +553,39 @@ const FILTERED_MEMORY_EMPTY_STATE = {
         "Try another search term or select a different category.",
 };
 
-/* Get all rendered memory records */
+function normalizeMemoryCategory(category) {
+    const value = String(category || "uncategorized")
+        .trim()
+        .toLowerCase();
 
-function getMemoryCards() {
-    if (!memoryList) {
-        return [];
-    }
+    const aliases = {
+        preference: "preferences",
+        preferences: "preferences",
+        project: "projects",
+        projects: "projects",
+        personal: "personal",
+        knowledge: "knowledge",
+    };
 
-    return Array.from(
-        memoryList.querySelectorAll(".memory-card")
-    );
+    return aliases[value] || value;
 }
 
-/* Update memory category navigation */
+function formatMemoryDate(value) {
+    if (!value) {
+        return "Unknown date";
+    }
+
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) {
+        return "Unknown date";
+    }
+
+    return new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+    }).format(date);
+}
 
 function updateMemoryCategoryNavigation() {
     memoryCategoryButtons.forEach((button) => {
@@ -276,15 +594,46 @@ function updateMemoryCategoryNavigation() {
         );
 
         button.classList.toggle("active", isActive);
-
-        button.setAttribute(
-            "aria-pressed",
-            String(isActive)
-        );
+        button.setAttribute("aria-pressed", String(isActive));
     });
 }
 
-/* Update empty state */
+function updateMemoryCounters(total, visible) {
+    if (memoryTotalStat) {
+        memoryTotalStat.textContent = String(total);
+    }
+
+    if (memoryCount) {
+        memoryCount.textContent = (
+            `${visible} ${visible === 1 ? "RECORD" : "RECORDS"}`
+        );
+    }
+
+    if (memoryCategoriesStat) {
+        const categories = new Set(
+            memories.map((memory) =>
+                normalizeMemoryCategory(memory.category)
+            )
+        );
+
+        memoryCategoriesStat.textContent = String(categories.size);
+    }
+
+    if (memoryStorageStat) {
+        const totalBytes = memories.reduce(
+            (sum, memory) => (
+                sum + new Blob([
+                    String(memory.content || "")
+                ]).size
+            ),
+            0
+        );
+
+        memoryStorageStat.textContent = totalBytes < 1024
+            ? `${totalBytes} B`
+            : `${(totalBytes / 1024).toFixed(2)} KB`;
+    }
+}
 
 function updateMemoryEmptyState(total, visible) {
     if (!memoryEmptyState) {
@@ -299,41 +648,215 @@ function updateMemoryEmptyState(total, visible) {
     );
 
     if (!memoryEmptyState.hidden) {
-        const emptyContent = hasNoRecords
+        const content = hasNoRecords
             ? DEFAULT_MEMORY_EMPTY_STATE
             : FILTERED_MEMORY_EMPTY_STATE;
 
-        if (memoryEmptyTitle) {
-            memoryEmptyTitle.textContent = emptyContent.title;
-        }
+        setElementText(
+            memoryEmptyState.querySelector("h3"),
+            content.title
+        );
 
-        if (memoryEmptyDescription) {
-            memoryEmptyDescription.textContent = (
-                emptyContent.description
-            );
-        }
-    }
-}
-
-/* Update memory counters */
-
-function updateMemoryCounters(total, visible) {
-    if (memoryTotalStat) {
-        memoryTotalStat.textContent = String(total);
-    }
-
-    if (memoryCount) {
-        memoryCount.textContent = (
-            `${visible} ${visible === 1 ? "RECORD" : "RECORDS"}`
+        setElementText(
+            memoryEmptyState.querySelector("p"),
+            content.description
         );
     }
 }
 
-/* Apply search and category filters */
+function renderMemoryDetail(memory) {
+    if (!memoryDetailPanel) {
+        return;
+    }
+
+    const detailBody = memoryDetailPanel.querySelector(
+        ".memory-detail-empty"
+    );
+
+    const detailFooter = memoryDetailPanel.querySelector(
+        ".memory-detail-footer"
+    );
+
+    if (!detailBody) {
+        return;
+    }
+
+    detailBody.replaceChildren();
+
+    if (!memory) {
+        const title = document.createElement("h3");
+        const description = document.createElement("p");
+
+        title.textContent = "NO MEMORY SELECTED";
+        description.textContent =
+            "Select a memory record to inspect its content and metadata.";
+
+        const icon = document.createElement("div");
+        icon.className = "memory-detail-icon";
+        icon.textContent = "7";
+
+        detailBody.append(icon, title, description);
+
+        if (detailFooter) {
+            const footerStatus = detailFooter.lastElementChild;
+            setElementText(footerStatus, "AWAITING SELECTION");
+        }
+
+        return;
+    }
+
+    const title = document.createElement("h3");
+    title.textContent = "MEMORY CONTENT";
+
+    const content = document.createElement("p");
+    content.className = "memory-detail-content";
+    content.textContent = String(memory.content || "");
+
+    const metadata = document.createElement("div");
+    metadata.className = "memory-detail-metadata";
+
+    const fields = [
+        ["CATEGORY", normalizeMemoryCategory(memory.category)],
+        ["IMPORTANCE", String(memory.importance ?? "N/A")],
+        ["CREATED", formatMemoryDate(memory.created_at)],
+        ["UPDATED", formatMemoryDate(memory.updated_at)],
+        ["RECORD ID", String(memory.id)],
+    ];
+
+    fields.forEach(([label, value]) => {
+        const item = document.createElement("div");
+        const itemLabel = document.createElement("span");
+        const itemValue = document.createElement("strong");
+
+        item.className = "memory-detail-field";
+        itemLabel.textContent = label;
+        itemValue.textContent = value;
+
+        item.append(itemLabel, itemValue);
+        metadata.appendChild(item);
+    });
+
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.className = "memory-delete-button";
+    deleteButton.textContent = "DELETE MEMORY";
+
+    deleteButton.addEventListener("click", () => {
+        deleteMemory(memory.id);
+    });
+
+    detailBody.append(
+        title,
+        content,
+        metadata,
+        deleteButton
+    );
+
+    if (detailFooter) {
+        const footerStatus = detailFooter.lastElementChild;
+        setElementText(footerStatus, "RECORD SELECTED");
+    }
+}
+
+function selectMemory(memoryId) {
+    const memory = memories.find(
+        (item) => String(item.id) === String(memoryId)
+    );
+
+    if (!memory) {
+        selectedMemoryId = null;
+        renderMemoryDetail(null);
+        return;
+    }
+
+    selectedMemoryId = String(memory.id);
+
+    renderMemoryDetail(memory);
+
+    memoryList?.querySelectorAll(".memory-card").forEach((card) => {
+        const isSelected = (
+            card.dataset.memoryId === selectedMemoryId
+        );
+
+        card.classList.toggle("active", isSelected);
+        card.setAttribute("aria-pressed", String(isSelected));
+    });
+}
+
+function createMemoryCard(memory) {
+    const card = document.createElement("article");
+    card.className = "memory-card";
+    card.dataset.memoryId = String(memory.id);
+    card.dataset.memoryCategory = normalizeMemoryCategory(
+        memory.category
+    );
+
+    card.setAttribute("role", "button");
+    card.setAttribute("tabindex", "0");
+    card.setAttribute("aria-pressed", "false");
+
+    const header = document.createElement("div");
+    header.className = "memory-card-header";
+
+    const category = document.createElement("span");
+    category.className = "memory-card-category";
+    category.textContent = normalizeMemoryCategory(
+        memory.category
+    ).toUpperCase();
+
+    const date = document.createElement("span");
+    date.className = "memory-card-date";
+    date.textContent = formatMemoryDate(memory.created_at);
+
+    header.append(category, date);
+
+    const content = document.createElement("p");
+    content.className = "memory-card-content";
+    content.textContent = String(memory.content || "");
+
+    const footer = document.createElement("div");
+    footer.className = "memory-card-footer";
+
+    const importance = document.createElement("span");
+    importance.className = "memory-card-importance";
+    importance.textContent = (
+        `IMPORTANCE: ${memory.importance ?? "N/A"}`
+    );
+
+    const action = document.createElement("span");
+    action.className = "memory-card-action";
+    action.textContent = "VIEW DETAILS →";
+
+    footer.append(importance, action);
+    card.append(header, content, footer);
+
+    card.addEventListener("click", () => {
+        selectMemory(memory.id);
+    });
+
+    card.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            selectMemory(memory.id);
+        }
+    });
+
+    return card;
+}
+
+
+function getMemoryCards() {
+    if (!memoryList) {
+        return [];
+    }
+
+    return Array.from(
+        memoryList.querySelectorAll(".memory-card")
+    );
+}
 
 function filterMemoryCards() {
     const cards = getMemoryCards();
-
     const normalizedQuery = memorySearchQuery
         .trim()
         .toLowerCase();
@@ -341,12 +864,13 @@ function filterMemoryCards() {
     let visibleCount = 0;
 
     cards.forEach((card) => {
-        const category = (
-            card.dataset.memoryCategory || ""
-        ).toLowerCase();
+        const category = normalizeMemoryCategory(
+            card.dataset.memoryCategory
+        );
 
-        const searchableContent = (
-            card.textContent || ""
+        const content = (
+            card.querySelector(".memory-card-content")
+                ?.textContent || ""
         ).toLowerCase();
 
         const matchesCategory = (
@@ -356,13 +880,11 @@ function filterMemoryCards() {
 
         const matchesSearch = (
             !normalizedQuery ||
-            searchableContent.includes(normalizedQuery)
+            content.includes(normalizedQuery) ||
+            category.includes(normalizedQuery)
         );
 
-        const isVisible = (
-            matchesCategory &&
-            matchesSearch
-        );
+        const isVisible = matchesCategory && matchesSearch;
 
         card.hidden = !isVisible;
 
@@ -372,38 +894,229 @@ function filterMemoryCards() {
     });
 
     updateMemoryCategoryNavigation();
-
-    updateMemoryCounters(
-        cards.length,
-        visibleCount
-    );
-
-    updateMemoryEmptyState(
-        cards.length,
-        visibleCount
-    );
+    updateMemoryCounters(memories.length, visibleCount);
+    updateMemoryEmptyState(memories.length, visibleCount);
 
     return {
-        total: cards.length,
+        total: memories.length,
         visible: visibleCount,
     };
 }
 
-/* Initialize memory search */
-
-function initializeMemorySearch() {
-    if (!memorySearchInput) {
+async function renderMemoryList() {
+    if (!memoryList) {
         return;
     }
 
-    memorySearchInput.addEventListener("input", () => {
-        memorySearchQuery = memorySearchInput.value;
+    memoryList.querySelectorAll(".memory-card").forEach((card) => {
+        card.remove();
+    });
 
+    memories.forEach((memory) => {
+        memoryList.appendChild(createMemoryCard(memory));
+    });
+
+    if (selectedMemoryId) {
+        selectMemory(selectedMemoryId);
+    } else {
+        renderMemoryDetail(null);
+    }
+
+    filterMemoryCards();
+    await updateMemoryStatistics();
+}
+
+async function loadMemories() {
+    if (!bridgeReady || !memoryList) {
+        return false;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.list_memories !== "function") {
+        showError(new Error("Memory list API is unavailable."));
+        return false;
+    }
+
+    const requestId = ++memoryLoadRequestId;
+    isMemoryLoading = true;
+
+    updateSystemStatus("LOADING MEMORIES...");
+
+    try {
+        const result = await api.list_memories(
+            MEMORY_LIMIT,
+            0
+        );
+
+        if (requestId !== memoryLoadRequestId) {
+            return false;
+        }
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to load memories."
+            );
+        }
+
+        memories = Array.isArray(result.memories)
+            ? result.memories
+            : [];
+
+        if (
+            selectedMemoryId &&
+            !memories.some(
+                (memory) => String(memory.id) === selectedMemoryId
+            )
+        ) {
+            selectedMemoryId = null;
+        }
+
+        renderMemoryList();
+
+        return true;
+
+    } catch (error) {
+        if (requestId === memoryLoadRequestId) {
+            showError(error, "Unable to load memories.");
+
+            if (memoryEmptyState) {
+                memoryEmptyState.hidden = false;
+
+                setElementText(
+                    memoryEmptyState.querySelector("h3"),
+                    "MEMORY SERVICE UNAVAILABLE"
+                );
+
+                setElementText(
+                    memoryEmptyState.querySelector("p"),
+                    "Unable to retrieve stored memories. Please try again."
+                );
+            }
+        }
+
+        return false;
+
+    } finally {
+        if (requestId === memoryLoadRequestId) {
+            isMemoryLoading = false;
+            updateSystemStatus("SYSTEM READY");
+        }
+    }
+}
+
+function formatMemoryStorage(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) {
+        return `${(bytes / 1024).toFixed(1)} KB`;
+    }
+
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function updateMemoryStatistics() {
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.get_memory_statistics !== "function") {
+        return;
+    }
+
+    try {
+        const result = await api.get_memory_statistics();
+
+        if (!result?.success) return;
+
+        const total = document.querySelector(
+            '[data-memory-stat="total"]'
+        );
+        const categories = document.querySelector(
+            '[data-memory-stat="categories"]'
+        );
+        const storage = document.querySelector(
+            '[data-memory-stat="storage"]'
+        );
+
+        if (total) {
+            total.textContent = result.total.toLocaleString();
+        }
+
+        if (categories) {
+            categories.textContent = result.categories.toLocaleString();
+        }
+
+        if (storage) {
+            storage.textContent = formatMemoryStorage(
+                result.storage_bytes
+            );
+        }
+    } catch (error) {
+        console.error("Failed to update memory statistics:", error);
+    }
+}
+
+async function deleteMemory(memoryId) {
+    if (!bridgeReady || !memoryId) {
+        return false;
+    }
+
+    const normalizedId = String(memoryId);
+
+    if (deletingMemoryIds.has(normalizedId)) {
+        return false;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.delete_memory !== "function") {
+        showError(new Error("Memory deletion API is unavailable."));
+        return false;
+    }
+
+    const confirmed = window.confirm(
+        "Delete this memory permanently? This action cannot be undone."
+    );
+
+    if (!confirmed) {
+        return false;
+    }
+
+    deletingMemoryIds.add(normalizedId);
+
+    try {
+        const result = await api.delete_memory(normalizedId);
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to delete memory."
+            );
+        }
+
+        if (String(selectedMemoryId) === normalizedId) {
+            selectedMemoryId = null;
+        }
+
+        await loadMemories();
+
+        return true;
+
+    } catch (error) {
+        window.alert(
+            showError(error, "Unable to delete memory.")
+        );
+
+        return false;
+
+    } finally {
+        deletingMemoryIds.delete(normalizedId);
+    }
+}
+
+function initializeMemorySearch() {
+    memorySearchInput?.addEventListener("input", () => {
+        memorySearchQuery = memorySearchInput.value;
         filterMemoryCards();
     });
 }
-
-/* Initialize memory category filters */
 
 function initializeMemoryFilters() {
     memoryCategoryButtons.forEach((button) => {
@@ -415,26 +1128,24 @@ function initializeMemoryFilters() {
             }
 
             activeMemoryCategory = category;
-
             filterMemoryCards();
         });
     });
 }
 
-/* Initialize memory interface */
-
 function initializeMemoryInterface() {
     initializeMemorySearch();
     initializeMemoryFilters();
-
+    updateMemoryCategoryNavigation();
+    renderMemoryDetail(null);
     filterMemoryCards();
 }
 
-/* Refresh after memory records are rendered */
 
 function refreshMemoryInterface() {
     return filterMemoryCards();
 }
+
 
 /* =========================================
    SYSTEM STATUS
@@ -452,8 +1163,117 @@ function updateSystemStatus(status) {
     }
 }
 
+function formatBytes(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+
+    const units = ["KB", "MB", "GB", "TB"];
+    let value = bytes / 1024;
+    let unitIndex = 0;
+
+    while (value >= 1024 && unitIndex < units.length - 1) {
+        value /= 1024;
+        unitIndex++;
+    }
+
+    return `${value.toFixed(1)} ${units[unitIndex]}`;
+}
+
+function formatNetworkSpeed(bytesPerSecond) {
+    if (bytesPerSecond < 1024) {
+        return `${bytesPerSecond.toFixed(0)} B/s`;
+    }
+
+    if (bytesPerSecond < 1024 * 1024) {
+        return `${(bytesPerSecond / 1024).toFixed(1)} KB/s`;
+    }
+
+    return `${(bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`;
+}
+
+function formatUptime(seconds) {
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor((seconds % 86400) / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+
+    if (days > 0) return `${days}d ${hours}h`;
+    if (hours > 0) return `${hours}h ${minutes}m`;
+
+    return `${minutes}m`;
+}
+
+async function updateDashboardMetrics() {
+    if (!window.pywebview?.api?.get_system_metrics) return;
+
+    try {
+        const metrics = await window.pywebview.api.get_system_metrics();
+
+        if (!metrics?.success) return;
+
+        const cpu = document.querySelector('[data-metric="cpu"]');
+        const ram = document.querySelector('[data-metric="ram"]');
+        const network = document.querySelector('[data-metric="network"]');
+        const uptime = document.querySelector('[data-metric="uptime"]');
+
+        if (cpu) {
+            cpu.textContent = `${metrics.cpu_percent}%`;
+            cpu.closest(".metric-body")
+                ?.querySelector(".meter")
+                ?.style.setProperty("--value", `${metrics.cpu_percent}%`);
+        }
+
+        if (ram) {
+            ram.textContent = `${metrics.memory_percent}%`;
+            ram.closest(".metric-body")
+                ?.querySelector(".meter")
+                ?.style.setProperty("--value", `${metrics.memory_percent}%`);
+        }
+
+        if (network) {
+            const currentTime = Date.now();
+
+            if (previousNetworkSample) {
+                const elapsedSeconds =
+                    (currentTime - previousNetworkSample.timestamp) / 1000;
+
+                if (elapsedSeconds > 0) {
+                    const uploadSpeed = Math.max(
+                        0,
+                        (metrics.network_sent_bytes -
+                            previousNetworkSample.sent) / elapsedSeconds
+                    );
+
+                    const downloadSpeed = Math.max(
+                        0,
+                        (metrics.network_received_bytes -
+                            previousNetworkSample.received) / elapsedSeconds
+                    );
+
+                    network.textContent =
+                        `↑ ${formatNetworkSpeed(uploadSpeed)} / ↓ ${formatNetworkSpeed(downloadSpeed)}`;
+                }
+            } else {
+                network.textContent = "↑ -- / ↓ --";
+            }
+
+            previousNetworkSample = {
+                timestamp: currentTime,
+                sent: metrics.network_sent_bytes,
+                received: metrics.network_received_bytes,
+            };
+
+            network.classList.remove("is-success");
+        }
+
+        if (uptime) {
+            uptime.textContent = formatUptime(metrics.uptime_seconds);
+        }
+    } catch (error) {
+        console.error("Failed to update dashboard metrics:", error);
+    }
+}
+
 /* =========================================
-   MESSAGE COMPOSER
+   HOME MESSAGE COMPOSER
 ========================================= */
 
 function updateCharacterCounter() {
@@ -497,13 +1317,9 @@ function updateComposer() {
     const message = messageInput.value;
     const hasMessage = message.trim().length > 0;
 
-    const isWithinLimit = (
-        message.length <= MAX_MESSAGE_LENGTH
-    );
-
     const canSend = (
         hasMessage &&
-        isWithinLimit &&
+        message.length <= MAX_MESSAGE_LENGTH &&
         bridgeReady &&
         !isProcessing
     );
@@ -523,21 +1339,11 @@ function setComposerProcessing(processing) {
 
     messageInput.disabled = processing;
 
-    sendButton.classList.toggle(
-        "is-loading",
-        processing
-    );
-
-    sendButton.setAttribute(
-        "aria-busy",
-        String(processing)
-    );
-
+    sendButton.classList.toggle("is-loading", processing);
+    sendButton.setAttribute("aria-busy", String(processing));
     sendButton.setAttribute(
         "aria-label",
-        processing
-            ? "S7VEN is responding"
-            : "Send message"
+        processing ? "S7VEN is responding" : "Send message"
     );
 
     const icon = sendButton.querySelector(".send-button-icon");
@@ -550,7 +1356,7 @@ function setComposerProcessing(processing) {
 }
 
 /* =========================================
-   CONVERSATION INTERFACE
+   HOME CONVERSATION DISPLAY
 ========================================= */
 
 function removeEmptyState() {
@@ -568,11 +1374,9 @@ function removeEmptyState() {
 }
 
 function scrollConversationToBottom() {
-    if (!conversation) {
-        return;
+    if (conversation) {
+        conversation.scrollTop = conversation.scrollHeight;
     }
-
-    conversation.scrollTop = conversation.scrollHeight;
 }
 
 function appendMessage(content, sender) {
@@ -604,7 +1408,6 @@ function appendMessage(content, sender) {
     );
 
     labelElement.className = "message-label";
-
     labelElement.textContent = normalizedSender === "user"
         ? "YOU"
         : "S7VEN";
@@ -621,6 +1424,946 @@ function appendMessage(content, sender) {
 }
 
 /* =========================================
+   CONVERSATIONS: DISPLAY
+========================================= */
+
+function setConversationEmptyState(message, visible = true) {
+    if (!conversationEmptyState) {
+        return;
+    }
+
+    conversationEmptyState.hidden = !visible;
+
+    const description = conversationEmptyState.querySelector("p");
+
+    if (description && message) {
+        description.textContent = message;
+    }
+}
+
+function setHistoryComposerEnabled(enabled) {
+    if (historyMessageInput) {
+        historyMessageInput.disabled = !enabled;
+    }
+
+    if (historySendButton) {
+        historySendButton.disabled = !enabled;
+    }
+}
+
+function updateHistoryComposer() {
+    if (!historyMessageInput || !historySendButton) {
+        return;
+    }
+
+    const length = historyMessageInput.value.length;
+    const hasMessage = historyMessageInput.value.trim().length > 0;
+
+    if (historyCharacterCounter) {
+        historyCharacterCounter.textContent = (
+            `${length} / ${MAX_MESSAGE_LENGTH}`
+        );
+
+        historyCharacterCounter.classList.toggle(
+            "near-limit",
+            length / MAX_MESSAGE_LENGTH >= CHARACTER_WARNING_THRESHOLD
+        );
+    }
+
+    historySendButton.disabled = (
+        !bridgeReady ||
+        !hasMessage ||
+        length > MAX_MESSAGE_LENGTH ||
+        isHistoryProcessing ||
+        isConversationLoading
+    );
+}
+
+function setHistoryProcessing(processing) {
+    isHistoryProcessing = processing;
+
+    if (historyMessageInput) {
+        historyMessageInput.disabled = processing;
+    }
+
+    if (historySendButton) {
+        historySendButton.classList.toggle("is-loading", processing);
+        historySendButton.setAttribute(
+            "aria-busy",
+            String(processing)
+        );
+
+        const icon = historySendButton.querySelector(
+            ".send-button-icon"
+        );
+
+        if (icon) {
+            icon.textContent = processing ? "..." : "↑";
+        }
+    }
+
+    updateHistoryComposer();
+}
+
+function clearConversationHistory() {
+    if (!conversationHistory) {
+        return;
+    }
+
+    conversationHistory.replaceChildren();
+}
+
+function appendHistoryMessage(message) {
+    if (!conversationHistory || !message) {
+        return null;
+    }
+
+    const role = String(message.role || "assistant").toLowerCase();
+    const isUser = role === "user";
+
+    const article = document.createElement("article");
+    const roleElement = document.createElement("span");
+    const contentElement = document.createElement("p");
+
+    article.className = (
+        `conversation-message conversation-message-${isUser ? "user" : "assistant"}`
+    );
+
+    article.dataset.role = isUser ? "user" : "assistant";
+
+    roleElement.className = "conversation-message-role";
+    roleElement.textContent = isUser ? "YOU" : "S7VEN";
+
+    contentElement.className = "conversation-message-content";
+    contentElement.textContent = String(message.content ?? "");
+
+    article.append(roleElement, contentElement);
+
+    if (message.created_at) {
+        article.title = formatConversationDate(message.created_at);
+    }
+
+    conversationHistory.appendChild(article);
+
+    return article;
+}
+
+function renderConversationHistory(messages) {
+    clearConversationHistory();
+
+    if (!Array.isArray(messages) || messages.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "conversation-empty-history";
+        empty.textContent = "No messages in this conversation yet.";
+        conversationHistory?.appendChild(empty);
+        return;
+    }
+
+    messages.forEach(appendHistoryMessage);
+
+    if (conversationHistory) {
+        conversationHistory.scrollTop = conversationHistory.scrollHeight;
+    }
+}
+
+/* =========================================
+   CONVERSATIONS: LIST
+========================================= */
+
+function getFilteredConversations() {
+    return conversations;
+}
+
+function renderConversationList() {
+    if (!conversationList) {
+        return;
+    }
+
+    conversationList.replaceChildren();
+
+    const filtered = getFilteredConversations();
+
+    if (conversationListCount) {
+        conversationListCount.textContent = String(filtered.length);
+    }
+
+    if (conversationEmptyState) {
+        conversationEmptyState.hidden = filtered.length > 0;
+
+        const emptyTitle = conversationEmptyState.querySelector("h3");
+        const emptyDescription = conversationEmptyState.querySelector("p");
+
+        if (filtered.length === 0) {
+            if (emptyTitle) {
+                emptyTitle.textContent = conversations.length
+                    ? "NO MATCHING CONVERSATIONS"
+                    : "NO CONVERSATIONS YET";
+            }
+
+            if (emptyDescription) {
+                emptyDescription.textContent = conversations.length
+                    ? "Try another search term."
+                    : "Start a new conversation to see it here.";
+            }
+        }
+    }
+
+    filtered.forEach((item) => {
+        const button = document.createElement("button");
+        const title = document.createElement("span");
+        const date = document.createElement("span");
+
+        button.type = "button";
+        button.className = "conversation-list-item";
+        button.dataset.conversationId = String(item.id);
+
+        if (item.id === activeConversationId) {
+            button.classList.add("active");
+            button.setAttribute("aria-current", "true");
+        }
+
+        title.className = "conversation-list-item-title";
+        title.textContent = String(item.title || "Untitled Conversation");
+
+        date.className = "conversation-list-item-date";
+        date.textContent = formatConversationDate(
+            item.updated_at || item.created_at
+        );
+
+        button.append(title, date);
+
+        button.addEventListener("click", () => {
+            openConversation(item.id);
+        });
+
+        conversationList.appendChild(button);
+    });
+}
+
+function updateConversationHeader(title, hasConversation) {
+    activeConversationTitleValue = title || "New Conversation";
+
+    setElementText(
+        activeConversationTitle,
+        activeConversationTitleValue
+    );
+
+    if (conversationRenameButton) {
+        conversationRenameButton.disabled = !hasConversation;
+    }
+
+    if (conversationDeleteButton) {
+        conversationDeleteButton.disabled = !hasConversation;
+    }
+}
+
+function setConversationSelection(id) {
+    if (!conversationList) {
+        return;
+    }
+
+    conversationList.querySelectorAll(
+        ".conversation-list-item"
+    ).forEach((item) => {
+        const isActive = item.dataset.conversationId === String(id);
+
+        item.classList.toggle("active", isActive);
+
+        if (isActive) {
+            item.setAttribute("aria-current", "true");
+        } else {
+            item.removeAttribute("aria-current");
+        }
+    });
+}
+
+/* =========================================
+   CONVERSATIONS: LOAD AND OPEN
+========================================= */
+
+
+async function loadConversations(query = "") {
+    if (!bridgeReady || !conversationList) {
+        return false;
+    }
+
+    const api = getBridgeAPI();
+    const normalizedQuery = (
+        typeof query === "string" ? query.trim() : ""
+    );
+
+    const requestId = ++conversationLoadRequestId;
+
+    const method = normalizedQuery
+        ? api?.search_conversations
+        : api?.list_conversations;
+
+    if (typeof method !== "function") {
+        console.error(
+            normalizedQuery
+                ? "Conversation search API is unavailable."
+                : "Conversation list API is unavailable."
+        );
+
+        setConversationEmptyState(
+            "Conversation service is unavailable.",
+            true
+        );
+
+        return false;
+    }
+
+    try {
+        const result = normalizedQuery
+            ? await method.call(
+                api,
+                normalizedQuery,
+                CONVERSATION_LIMIT,
+                0
+            )
+            : await method.call(
+                api,
+                CONVERSATION_LIMIT,
+                0
+            );
+
+        // Ignore outdated requests.
+        if (requestId !== conversationLoadRequestId) {
+            return false;
+        }
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || (
+                    normalizedQuery
+                        ? "Unable to search conversations."
+                        : "Unable to load conversations."
+                )
+            );
+        }
+
+        conversations = Array.isArray(result.conversations)
+            ? result.conversations
+            : [];
+
+        renderConversationList();
+
+        return true;
+    } catch (error) {
+        if (requestId !== conversationLoadRequestId) {
+            return false;
+        }
+
+        showError(
+            error,
+            normalizedQuery
+                ? "Unable to search conversations."
+                : "Unable to load conversations."
+        );
+
+        setConversationEmptyState(
+            normalizedQuery
+                ? "Unable to search conversations. Please try again."
+                : "Unable to load conversations. Please try again.",
+            true
+        );
+
+        return false;
+    }
+}
+
+async function openConversation(conversationId) {
+    if (
+        !bridgeReady ||
+        !conversationId ||
+        isConversationLoading
+    ) {
+        return false;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.get_conversation !== "function") {
+        console.error("Conversation detail API is unavailable.");
+        updateSystemStatus("CONVERSATION ERROR");
+        return false;
+    }
+
+    isConversationLoading = true;
+    setHistoryComposerEnabled(false);
+    updateHistoryComposer();
+    updateSystemStatus("LOADING CONVERSATION...");
+
+    let succeeded = false;
+
+    try {
+        const result = await api.get_conversation(
+            String(conversationId),
+            500,
+            0
+        );
+
+        if (!result?.success || !result.conversation) {
+            throw new Error(
+                result?.error || "Unable to open conversation."
+            );
+        }
+
+        activeConversationId = String(result.conversation.id);
+
+        updateConversationHeader(
+            result.conversation.title,
+            true
+        );
+
+        renderConversationHistory(result.messages);
+        setConversationSelection(activeConversationId);
+
+        if (historyMessageInput) {
+            historyMessageInput.focus();
+        }
+
+        succeeded = true;
+        return true;
+
+    } catch (error) {
+        showError(error, "Unable to open conversation.");
+        updateSystemStatus("CONVERSATION ERROR");
+        return false;
+
+    } finally {
+        isConversationLoading = false;
+        updateHistoryComposer();
+
+        if (succeeded) {
+            updateSystemStatus("SYSTEM READY");
+        }
+    }
+}
+
+/* =========================================
+   CONVERSATIONS: NEW
+========================================= */
+
+function startNewConversation() {
+    if (isHistoryProcessing || isConversationLoading) {
+        return;
+    }
+
+    activeConversationId = null;
+
+    updateConversationHeader("New Conversation", false);
+    clearConversationHistory();
+
+    const empty = document.createElement("p");
+    empty.className = "conversation-empty-history";
+    empty.textContent = (
+        "Send a message to start a new conversation."
+    );
+
+    conversationHistory?.appendChild(empty);
+
+    setConversationSelection(null);
+    updateHistoryComposer();
+
+    if (historyMessageInput) {
+        historyMessageInput.value = "";
+        historyMessageInput.focus();
+    }
+
+    updateSystemStatus("NEW CONVERSATION");
+}
+
+/* =========================================
+   CONVERSATIONS: RENAME
+========================================= */
+
+function showConversationModal({
+    title,
+    message,
+    inputValue = "",
+    confirmLabel = "Confirm",
+    danger = false,
+    showInput = false,
+}) {
+    return new Promise((resolve) => {
+        const overlay = document.createElement("div");
+        overlay.className = "s7-modal-overlay";
+
+        const modal = document.createElement("div");
+        modal.className = "s7-modal";
+
+        const heading = document.createElement("h2");
+        heading.className = "s7-modal-title";
+        heading.textContent = title;
+
+        const description = document.createElement("p");
+        description.className = "s7-modal-description";
+        description.textContent = message;
+
+        modal.append(heading, description);
+
+        let input = null;
+
+        if (showInput) {
+            input = document.createElement("input");
+            input.className = "s7-modal-input";
+            input.type = "text";
+            input.value = inputValue;
+            input.maxLength = 120;
+            input.placeholder = "Conversation title";
+            modal.appendChild(input);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "s7-modal-actions";
+
+        const cancelButton = document.createElement("button");
+        cancelButton.type = "button";
+        cancelButton.className = "s7-modal-button secondary";
+        cancelButton.textContent = "Cancel";
+
+        const confirmButton = document.createElement("button");
+        confirmButton.type = "button";
+        confirmButton.className = danger
+            ? "s7-modal-button danger"
+            : "s7-modal-button primary";
+        confirmButton.textContent = confirmLabel;
+
+        actions.append(cancelButton, confirmButton);
+        modal.appendChild(actions);
+        overlay.appendChild(modal);
+        document.body.appendChild(overlay);
+
+        const finish = (value) => {
+            document.removeEventListener("keydown", handleKeydown);
+            overlay.remove();
+            resolve(value);
+        };
+
+        const handleKeydown = (event) => {
+            if (event.key === "Escape") {
+                finish(null);
+            }
+
+            if (
+                event.key === "Enter" &&
+                showInput &&
+                document.activeElement === input
+            ) {
+                event.preventDefault();
+                confirmButton.click();
+            }
+        };
+
+        cancelButton.addEventListener("click", () => finish(null));
+
+        confirmButton.addEventListener("click", () => {
+            if (showInput) {
+                const value = input.value.trim();
+
+                if (!value) {
+                    input.classList.add("invalid");
+                    input.focus();
+                    return;
+                }
+
+                finish(value);
+            } else {
+                finish(true);
+            }
+        });
+
+        overlay.addEventListener("click", (event) => {
+            if (event.target === overlay) {
+                finish(null);
+            }
+        });
+
+        document.addEventListener("keydown", handleKeydown);
+
+        requestAnimationFrame(() => {
+            if (input) {
+                input.focus();
+                input.select();
+            } else {
+                cancelButton.focus();
+            }
+        });
+    });
+}
+
+
+async function renameActiveConversation() {
+    if (
+        !activeConversationId ||
+        !bridgeReady ||
+        isHistoryProcessing ||
+        isConversationLoading
+    ) {
+        return;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.rename_conversation !== "function") {
+        showError(
+            new Error("Rename conversation API is unavailable.")
+        );
+        return;
+    }
+
+    const newTitle = await showConversationModal({
+        title: "Rename Conversation",
+        message: "Enter a new name for this conversation.",
+        inputValue: activeConversationTitleValue,
+        confirmLabel: "Save Changes",
+        showInput: true,
+    });
+
+    if (newTitle === null) {
+        return;
+    }
+
+    try {
+        const result = await api.rename_conversation(
+            activeConversationId,
+            newTitle
+        );
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to rename conversation."
+            );
+        }
+
+        const updated = result.conversation;
+
+        updateConversationHeader(
+            updated?.title || newTitle,
+            true
+        );
+
+        await loadConversations(
+            conversationSearchInput?.value?.trim() || ""
+        );
+
+        setConversationSelection(activeConversationId);
+
+    } catch (error) {
+        showError(error, "Unable to rename conversation.");
+    }
+}
+
+/* =========================================
+   CONVERSATIONS: DELETE
+========================================= */
+
+
+
+async function deleteActiveConversation() {
+    if (
+        !activeConversationId ||
+        !bridgeReady ||
+        isHistoryProcessing ||
+        isConversationLoading
+    ) {
+        return;
+    }
+
+    const confirmed = await showConversationModal({
+        title: "Delete Conversation",
+        message:
+            "This conversation will be permanently deleted. This action cannot be undone.",
+        confirmLabel: "Delete",
+        danger: true,
+    });
+
+    if (!confirmed) {
+        return;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.delete_conversation !== "function") {
+        showError(
+            new Error("Delete conversation API is unavailable.")
+        );
+        return;
+    }
+
+    const deletedId = activeConversationId;
+
+    try {
+        const result = await api.delete_conversation(deletedId);
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to delete conversation."
+            );
+        }
+
+        if (homeConversationId === deletedId) {
+            homeConversationId = null;
+
+            if (conversation) {
+                conversation.replaceChildren();
+
+                const emptyState = document.createElement("div");
+                emptyState.className = "empty-state";
+
+                const title = document.createElement("h2");
+                title.textContent = "YOUR PRIVATE AI COMPANION";
+
+                const description = document.createElement("p");
+                description.textContent =
+                    "Start a conversation with S7VEN.";
+
+                emptyState.append(title, description);
+                conversation.appendChild(emptyState);
+
+                conversation.classList.remove(
+                    "conversation-has-messages"
+                );
+            }
+        }
+
+        activeConversationId = null;
+
+        updateConversationHeader("New Conversation", false);
+        clearConversationHistory();
+
+        const empty = document.createElement("p");
+        empty.className = "conversation-empty-history";
+        empty.textContent =
+            "Select a conversation or start a new one.";
+
+        conversationHistory?.appendChild(empty);
+
+        await loadConversations(
+            conversationSearchInput?.value?.trim() || ""
+        );
+
+        updateSystemStatus("SYSTEM READY");
+
+    } catch (error) {
+        showError(error, "Unable to delete conversation.");
+    }
+}
+
+/* =========================================
+   CONVERSATIONS: SEND MESSAGE
+========================================= */
+
+
+
+async function handleHistoryMessageSubmit(event) {
+    event.preventDefault();
+
+    if (
+        !historyMessageInput ||
+        !bridgeReady ||
+        isHistoryProcessing
+    ) {
+        return;
+    }
+
+    const message = historyMessageInput.value.trim();
+
+    if (
+        !message ||
+        message.length > MAX_MESSAGE_LENGTH
+    ) {
+        return;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.send_message !== "function") {
+        showError(new Error("Message API is unavailable."));
+        return;
+    }
+
+    historyMessageInput.value = "";
+    updateHistoryComposer();
+
+    conversationHistory?.querySelector(
+        ".conversation-empty-history"
+    )?.remove();
+
+    const userMessageElement = appendHistoryMessage({
+        role: "user",
+        content: message,
+    });
+
+    setHistoryProcessing(true);
+    updateSystemStatus("S7VEN IS THINKING...");
+
+    try {
+        const result = await api.send_message(
+            message,
+            activeConversationId
+        );
+
+        if (result?.conversation_id) {
+            activeConversationId = String(result.conversation_id);
+        }
+
+        if (result?.success && !activeConversationId) {
+            throw new Error(
+                "The conversation ID was not returned by S7VEN Core."
+            );
+        }
+
+        if (!result?.success) {
+            if (result?.user_message_saved && activeConversationId) {
+                updateConversationHeader(
+                    activeConversationTitleValue === "New Conversation"
+                        ? message.slice(0, 80)
+                        : activeConversationTitleValue,
+                    true
+                );
+
+                appendHistoryMessage({
+                    role: "assistant",
+                    content:
+                        "Your message was saved, but S7VEN could not "
+                        + "generate a response. You can try again.",
+                });
+
+                await loadConversations();
+                setConversationSelection(activeConversationId);
+
+                showError(
+                    new Error(result.error || "AI generation failed.")
+                );
+
+                return;
+            }
+
+            throw new Error(
+                result?.error || "Message submission failed."
+            );
+        }
+
+        if (result.reply) {
+            appendHistoryMessage({
+                role: "assistant",
+                content: result.reply,
+            });
+        }
+
+        if (activeConversationId) {
+            updateConversationHeader(
+                activeConversationTitleValue === "New Conversation"
+                    ? message.slice(0, 80)
+                    : activeConversationTitleValue,
+                true
+            );
+
+            await loadConversations();
+            setConversationSelection(activeConversationId);
+        }
+
+        if (conversationHistory) {
+            conversationHistory.scrollTop = (
+                conversationHistory.scrollHeight
+            );
+        }
+
+    } catch (error) {
+        userMessageElement?.remove();
+
+        appendHistoryMessage({
+            role: "assistant",
+            content: "Unable to communicate with S7VEN Core.",
+        });
+
+        showError(error, "Message submission failed.");
+
+    } finally {
+        setHistoryProcessing(false);
+        updateSystemStatus("SYSTEM READY");
+        historyMessageInput?.focus();
+    }
+}
+
+/* =========================================
+   CONVERSATIONS: INITIALIZATION
+========================================= */
+
+function initializeConversationInterface() {
+    conversationNewButton?.addEventListener(
+        "click",
+        startNewConversation
+    );
+
+    conversationSearchInput?.addEventListener(
+        "input",
+        () => {
+            const query = conversationSearchInput.value.trim();
+
+            // Invalidate any pending search request.
+            conversationLoadRequestId += 1;
+
+            // Cancel the previous debounce timer.
+            if (conversationSearchTimeout !== null) {
+                clearTimeout(conversationSearchTimeout);
+            }
+
+            conversationSearchTimeout = setTimeout(() => {
+                conversationSearchTimeout = null;
+                loadConversations(query);
+            }, 300);
+        }
+    );
+
+    conversationRenameButton?.addEventListener(
+        "click",
+        renameActiveConversation
+    );
+
+    conversationDeleteButton?.addEventListener(
+        "click",
+        deleteActiveConversation
+    );
+
+    historyMessageForm?.addEventListener(
+        "submit",
+        handleHistoryMessageSubmit
+    );
+
+    historyMessageInput?.addEventListener(
+        "input",
+        updateHistoryComposer
+    );
+
+    historyMessageInput?.addEventListener(
+        "keydown",
+        (event) => {
+            if (
+                event.key === "Enter" &&
+                !event.shiftKey &&
+                !event.isComposing
+            ) {
+                event.preventDefault();
+
+                if (
+                    historyMessageForm &&
+                    historySendButton &&
+                    !historySendButton.disabled
+                ) {
+                    historyMessageForm.requestSubmit();
+                }
+            }
+        }
+    );
+
+    updateConversationHeader("New Conversation", false);
+    updateHistoryComposer();
+}
+
+/* =========================================
    PYTHON BRIDGE
 ========================================= */
 
@@ -631,7 +2374,7 @@ async function initializeBridge() {
 
     bridgeInitializationPromise = (async () => {
         try {
-            const api = window.pywebview?.api;
+            const api = getBridgeAPI();
 
             if (
                 !api ||
@@ -644,9 +2387,7 @@ async function initializeBridge() {
             const result = await api.ping();
 
             if (!result?.success) {
-                throw new Error(
-                    "Python bridge connection failed."
-                );
+                throw new Error("Python bridge connection failed.");
             }
 
             const appInfo = await api.get_app_info();
@@ -660,16 +2401,45 @@ async function initializeBridge() {
             bridgeReady = true;
 
             updateSystemStatus(`${appInfo.name} CONNECTED`);
+            await loadSettings();
             updateComposer();
+            updateHistoryComposer();
+
+            initializeApprovalInterface();
+            startApprovalPolling();
+            updateDashboardMetrics();
+            setInterval(() => {
+                if (bridgeReady) {
+                    updateDashboardMetrics();
+                }
+            }, 3000);
+
+            if (
+                document.querySelector(
+                    '[data-page="conversations"]:not([hidden])'
+                )
+            ) {
+                await loadConversations();
+            }
+
+            if (
+                document.querySelector(
+                    '[data-page="memory"]:not([hidden])'
+                )
+            ) {
+                await loadMemories();
+            }
 
             console.info("S7VEN Python bridge connected.");
 
             return true;
+
         } catch (error) {
             bridgeReady = false;
 
             updateSystemStatus("BRIDGE UNAVAILABLE");
             updateComposer();
+            updateHistoryComposer();
 
             console.error(
                 "Bridge initialization failed:",
@@ -677,6 +2447,7 @@ async function initializeBridge() {
             );
 
             return false;
+
         } finally {
             bridgeInitializationPromise = null;
         }
@@ -685,6 +2456,288 @@ async function initializeBridge() {
     return bridgeInitializationPromise;
 }
 
+/* =========================================
+   TOOL APPROVAL INTERFACE
+========================================= */
+
+const approvalOverlay = document.getElementById("approval-overlay");
+const approvalStatus = document.getElementById("approval-status");
+const approvalToolName = document.getElementById("approval-tool-name");
+const approvalArguments = document.getElementById(
+    "approval-arguments-content"
+);
+const approvalError = document.getElementById("approval-error");
+
+const approvalApproveButton = document.getElementById(
+    "approval-approve"
+);
+const approvalRejectButton = document.getElementById(
+    "approval-reject"
+);
+
+function setApprovalError(message) {
+    if (!approvalError) {
+        return;
+    }
+
+    approvalError.textContent = message || "";
+    approvalError.hidden = !message;
+}
+
+function setApprovalButtonsDisabled(disabled) {
+    if (approvalApproveButton) {
+        approvalApproveButton.disabled = disabled;
+    }
+
+    if (approvalRejectButton) {
+        approvalRejectButton.disabled = disabled;
+    }
+}
+
+function showApprovalDialog(request) {
+    if (
+        !approvalOverlay ||
+        !approvalStatus ||
+        !approvalToolName ||
+        !approvalArguments
+    ) {
+        console.error(
+            "Approval dialog elements are missing from index.html."
+        );
+        return false;
+    }
+
+    if (!request || !request.request_id) {
+        return false;
+    }
+
+    activeApprovalRequestId = request.request_id;
+
+    approvalStatus.textContent = "PENDING";
+    approvalToolName.textContent = (
+        request.tool_name || "Unknown tool"
+    );
+
+    try {
+        approvalArguments.textContent = JSON.stringify(
+            request.arguments ?? {},
+            null,
+            2
+        );
+    } catch {
+        approvalArguments.textContent = (
+            "Unable to display action parameters."
+        );
+    }
+
+    setApprovalError(null);
+    setApprovalButtonsDisabled(false);
+
+    approvalOverlay.hidden = false;
+    approvalOverlay.setAttribute("aria-hidden", "false");
+
+    approvalApproveButton?.focus();
+
+    return true;
+}
+
+function hideApprovalDialog() {
+    if (!approvalOverlay) {
+        return;
+    }
+
+    approvalOverlay.hidden = true;
+    approvalOverlay.setAttribute("aria-hidden", "true");
+
+    activeApprovalRequestId = null;
+    approvalResolutionInProgress = false;
+
+    setApprovalButtonsDisabled(false);
+    setApprovalError(null);
+}
+
+function initializeApprovalInterface() {
+    if (
+        !approvalOverlay ||
+        !approvalApproveButton ||
+        !approvalRejectButton
+    ) {
+        console.warn(
+            "Tool approval interface is unavailable. Check index.html."
+        );
+        return;
+    }
+
+    if (approvalOverlay.dataset.initialized === "true") {
+        return;
+    }
+
+    approvalOverlay.dataset.initialized = "true";
+
+    approvalApproveButton.addEventListener("click", () => {
+        resolveActiveApproval(true);
+    });
+
+    approvalRejectButton.addEventListener("click", () => {
+        resolveActiveApproval(false);
+    });
+
+    approvalOverlay.addEventListener("click", (event) => {
+        if (event.target === approvalOverlay) {
+            return;
+        }
+    });
+
+    document.addEventListener("keydown", (event) => {
+        if (
+            event.key === "Escape" &&
+            !approvalOverlay.hidden
+        ) {
+            event.preventDefault();
+        }
+    });
+}
+
+async function pollPendingConfirmations() {
+    if (
+        !bridgeReady ||
+        approvalPollInProgress ||
+        approvalResolutionInProgress
+    ) {
+        return;
+    }
+
+    const api = getBridgeAPI();
+
+    if (
+        !api ||
+        typeof api.list_pending_confirmations !== "function"
+    ) {
+        return;
+    }
+
+    approvalPollInProgress = true;
+
+    try {
+        const result = await api.list_pending_confirmations();
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error ||
+                "Unable to retrieve pending approvals."
+            );
+        }
+
+        lastApprovalPollError = null;
+
+        const confirmations = Array.isArray(result.confirmations)
+            ? result.confirmations
+            : [];
+
+        if (!confirmations.length) {
+            if (!approvalResolutionInProgress) {
+                hideApprovalDialog();
+            }
+
+            return;
+        }
+
+        const activeRequest = confirmations.find(
+            (request) => (
+                request.request_id === activeApprovalRequestId
+            )
+        );
+
+        if (activeRequest) {
+            return;
+        }
+
+        showApprovalDialog(confirmations[0]);
+
+    } catch (error) {
+        const message = error?.message || String(error);
+
+        if (lastApprovalPollError !== message) {
+            console.error("Approval polling failed:", error);
+            lastApprovalPollError = message;
+        }
+
+    } finally {
+        approvalPollInProgress = false;
+    }
+}
+
+async function resolveActiveApproval(approved) {
+    if (
+        !activeApprovalRequestId ||
+        approvalResolutionInProgress
+    ) {
+        return;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.resolve_confirmation !== "function") {
+        setApprovalError("The approval service is unavailable.");
+        return;
+    }
+
+    const requestId = activeApprovalRequestId;
+
+    approvalResolutionInProgress = true;
+    setApprovalButtonsDisabled(true);
+    setApprovalError(null);
+
+    if (approvalStatus) {
+        approvalStatus.textContent = (
+            approved ? "APPROVING..." : "REJECTING..."
+        );
+    }
+
+    try {
+        const result = await api.resolve_confirmation(
+            requestId,
+            approved,
+            null
+        );
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to submit the decision."
+            );
+        }
+
+        hideApprovalDialog();
+        await pollPendingConfirmations();
+
+    } catch (error) {
+        approvalResolutionInProgress = false;
+        setApprovalButtonsDisabled(false);
+
+        if (approvalStatus) {
+            approvalStatus.textContent = "PENDING";
+        }
+
+        setApprovalError(
+            error?.message || "Unable to submit the decision."
+        );
+
+        console.error("Approval resolution failed:", error);
+    }
+}
+
+function startApprovalPolling() {
+    if (approvalPollTimer !== null) {
+        return;
+    }
+
+    pollPendingConfirmations();
+
+    approvalPollTimer = window.setInterval(
+        pollPendingConfirmations,
+        APPROVAL_POLL_INTERVAL
+    );
+}
 
 /* =========================================
    VOICE RECORDING
@@ -696,8 +2749,10 @@ function updateVoiceStatus(status) {
     }
 
     const textNode = Array.from(voiceStatus.childNodes).find(
-        (node) => node.nodeType === Node.TEXT_NODE &&
+        (node) => (
+            node.nodeType === Node.TEXT_NODE &&
             node.textContent.trim()
+        )
     );
 
     if (textNode) {
@@ -712,6 +2767,7 @@ function updateVoiceButton(recording) {
 
     voiceButton.classList.toggle("is-recording", recording);
     voiceButton.setAttribute("aria-pressed", String(recording));
+
     voiceButton.setAttribute(
         "aria-label",
         recording ? "Stop voice recording" : "Start voice recording"
@@ -722,11 +2778,12 @@ function updateVoiceButton(recording) {
         : "Push to talk";
 }
 
-
 async function startVoiceRecording() {
     if (!bridgeReady) {
         updateVoiceStatus("Bridge unavailable");
-        console.error("Voice recording blocked: Python bridge is not ready.");
+        console.error(
+            "Voice recording blocked: Python bridge is not ready."
+        );
         return;
     }
 
@@ -737,7 +2794,7 @@ async function startVoiceRecording() {
     try {
         updateVoiceStatus("Checking voice settings...");
 
-        const api = window.pywebview?.api;
+        const api = getBridgeAPI();
 
         if (!api || typeof api.get_voice_settings !== "function") {
             throw new Error("Voice settings API is unavailable.");
@@ -754,11 +2811,15 @@ async function startVoiceRecording() {
         const settings = await api.get_voice_settings();
 
         if (!settings?.success) {
-            throw new Error(settings?.error || "Unable to load voice settings.");
+            throw new Error(
+                settings?.error || "Unable to load voice settings."
+            );
         }
 
         if (!settings.enabled || !settings.input_enabled) {
-            throw new Error("Voice input is disabled in settings.");
+            throw new Error(
+                "Voice input is disabled in settings."
+            );
         }
 
         audioStream = await navigator.mediaDevices.getUserMedia({
@@ -795,8 +2856,43 @@ async function startVoiceRecording() {
 
     } catch (error) {
         stopAudioStream();
+
+        isRecording = false;
         updateVoiceButton(false);
-        updateVoiceStatus(error.message || "Voice error");
+
+        let message = "Unable to start voice recording.";
+
+        switch (error.name) {
+            case "NotAllowedError":
+            case "PermissionDeniedError":
+                message =
+                    "Microphone access denied. Check Windows and app permissions.";
+                break;
+
+            case "NotFoundError":
+            case "DevicesNotFoundError":
+                message = "No microphone detected.";
+                break;
+
+            case "NotReadableError":
+            case "TrackStartError":
+                message =
+                    "Microphone is unavailable or being used by another app.";
+                break;
+
+            case "OverconstrainedError":
+                message = "Microphone does not meet the required settings.";
+                break;
+
+            case "NotSupportedError":
+                message = "Audio recording is not supported.";
+                break;
+
+            default:
+                message = error.message || message;
+        }
+
+        updateVoiceStatus(message);
         updateSystemStatus("VOICE ERROR");
 
         console.error("Voice recording failed:", error);
@@ -812,6 +2908,9 @@ function stopAudioStream() {
 
 function stopVoiceRecording() {
     if (!mediaRecorder || mediaRecorder.state === "inactive") {
+        isRecording = false;
+        updateVoiceButton(false);
+        stopAudioStream();
         return;
     }
 
@@ -819,8 +2918,16 @@ function stopVoiceRecording() {
     updateVoiceButton(false);
     updateVoiceStatus("Processing audio...");
 
-    mediaRecorder.stop();
-    stopAudioStream();
+    try {
+        mediaRecorder.stop();
+    } catch (error) {
+        console.error("Failed to stop voice recording:", error);
+        updateVoiceStatus("Voice error");
+        isVoiceProcessing = false;
+        updateSystemStatus("VOICE ERROR");
+    } finally {
+        stopAudioStream();
+    }
 }
 
 async function playVoiceAudio(base64Audio, audioFormat = "mp3") {
@@ -869,6 +2976,7 @@ async function playVoiceAudio(base64Audio, audioFormat = "mp3") {
     try {
         await audio.play();
         await playbackFinished;
+
     } finally {
         if (currentVoiceAudio === audio) {
             currentVoiceAudio = null;
@@ -877,6 +2985,7 @@ async function playVoiceAudio(base64Audio, audioFormat = "mp3") {
         URL.revokeObjectURL(audioUrl);
     }
 }
+
 async function handleVoiceRecordingStop() {
     const recorder = mediaRecorder;
     mediaRecorder = null;
@@ -892,7 +3001,7 @@ async function handleVoiceRecordingStop() {
 
     try {
         const audioBlob = new Blob(audioChunks, {
-            type: recorder.mimeType || "audio/webm"
+            type: recorder.mimeType || "audio/webm",
         });
 
         audioChunks = [];
@@ -907,19 +3016,27 @@ async function handleVoiceRecordingStop() {
         });
 
         const payload = btoa(binary);
+        const api = getBridgeAPI();
 
-        const result = await window.pywebview.api.process_audio(
+        const result = await api.process_audio(
             payload,
             "webm",
             24000,
-            null
+            homeConversationId
         );
 
         if (!result?.success) {
+            console.error("[S7VEN DEBUG] Audio processing failed:", result);
             throw new Error(
                 result?.error || "Voice processing failed."
             );
         }
+
+        console.log("[S7VEN DEBUG] Audio processing succeeded:", {
+            transcription: Boolean(result.transcription),
+            response: Boolean(result.response),
+            audio: Boolean(result.audio),
+        });
 
         if (result.transcription) {
             appendMessage(result.transcription, "user");
@@ -931,6 +3048,7 @@ async function handleVoiceRecordingStop() {
 
         if (result.audio) {
             updateVoiceStatus("Speaking...");
+
             await playVoiceAudio(
                 result.audio,
                 result.audio_format
@@ -938,9 +3056,16 @@ async function handleVoiceRecordingStop() {
         }
 
         updateVoiceStatus("Voice standby");
+
     } catch (error) {
-        updateVoiceStatus("Voice error");
+        const message =
+            error.message || "Voice processing failed.";
+
+        updateVoiceStatus(message);
+        updateSystemStatus("VOICE ERROR");
+
         console.error("Voice processing failed:", error);
+
     } finally {
         isVoiceProcessing = false;
         updateSystemStatus("SYSTEM READY");
@@ -948,8 +3073,9 @@ async function handleVoiceRecordingStop() {
 }
 
 /* =========================================
-   MESSAGE SUBMISSION
+   HOME MESSAGE SUBMISSION
 ========================================= */
+
 
 async function handleMessageSubmit(event) {
     event.preventDefault();
@@ -972,6 +3098,16 @@ async function handleMessageSubmit(event) {
         return;
     }
 
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.send_message !== "function") {
+        appendMessage(
+            "Message service is unavailable.",
+            "assistant"
+        );
+        return;
+    }
+
     messageInput.value = "";
 
     updateComposer();
@@ -981,31 +3117,60 @@ async function handleMessageSubmit(event) {
     updateSystemStatus("S7VEN IS THINKING...");
 
     try {
-        const result = await window.pywebview.api.send_message(
-            message
+        const result = await api.send_message(
+            message,
+            homeConversationId
         );
 
-        if (!result.success) {
+        // Preserve the ID even when generation fails.
+        if (result?.conversation_id) {
+            homeConversationId = String(result.conversation_id);
+        }
+
+        if (!result?.success) {
+            if (result?.user_message_saved) {
+                appendMessage(
+                    "Your message was saved, but S7VEN could not "
+                    + "generate a response. You can try again.",
+                    "assistant"
+                );
+
+                showError(
+                    new Error(result.error || "AI generation failed.")
+                );
+
+                return;
+            }
+
             throw new Error(
-                result.error || "Message submission failed."
+                result?.error || "Message submission failed."
             );
         }
 
-        appendMessage(result.reply, "assistant");
+        if (result.reply) {
+            appendMessage(result.reply, "assistant");
+        }
+
+        if (!homeConversationId) {
+            console.warn(
+                "No conversation ID returned. "
+                + "Message persistence could not be confirmed."
+            );
+        }
+
     } catch (error) {
         appendMessage(
             "Unable to communicate with S7VEN Core.",
             "assistant"
         );
 
-        console.error("Message bridge error:", error);
+        showError(error, "Message bridge error.");
+
     } finally {
         setComposerProcessing(false);
 
         updateSystemStatus(
-            bridgeReady
-                ? "SYSTEM READY"
-                : "BRIDGE UNAVAILABLE"
+            bridgeReady ? "SYSTEM READY" : "BRIDGE UNAVAILABLE"
         );
 
         updateComposer();
@@ -1021,23 +3186,22 @@ if (messageInput) {
     messageInput.addEventListener("input", updateComposer);
 
     messageInput.addEventListener("keydown", (event) => {
-    if (
-        event.key === "Enter" &&
-        !event.shiftKey &&
-        !event.isComposing
-    ) {
-        event.preventDefault();
-
         if (
-            messageForm &&
-            sendButton &&
-            !sendButton.disabled
+            event.key === "Enter" &&
+            !event.shiftKey &&
+            !event.isComposing
         ) {
-            messageForm.requestSubmit();
-        }
-    }
-});
+            event.preventDefault();
 
+            if (
+                messageForm &&
+                sendButton &&
+                !sendButton.disabled
+            ) {
+                messageForm.requestSubmit();
+            }
+        }
+    });
 }
 
 if (messageForm) {
@@ -1063,7 +3227,9 @@ if (voiceButton) {
 
 initializeNavigation();
 initializeSettingsNavigation();
+initializeSettingsInterface();
 initializeMemoryInterface();
+initializeConversationInterface();
 
 window.addEventListener(
     "pywebviewready",
@@ -1071,9 +3237,32 @@ window.addEventListener(
     { once: true }
 );
 
-// Handle cases where the bridge is already available.
 if (window.pywebview?.api) {
     initializeBridge();
 }
 
 updateComposer();
+updateHistoryComposer();
+
+/*GREETINGS*/
+function updateGreeting() {
+    const greetingElement = document.getElementById("greeting-text");
+
+    if (!greetingElement) return;
+
+    const hour = new Date().getHours();
+
+    let greeting;
+
+    if (hour >= 5 && hour < 12) {
+        greeting = "Good Morning";
+    } else if (hour >= 12 && hour < 17) {
+        greeting = "Good Afternoon";
+    } else if (hour >= 17 && hour < 21) {
+        greeting = "Good Evening";
+    } else {
+        greeting = "Good Night";
+    }
+
+    greetingElement.textContent = greeting;
+}

@@ -217,3 +217,15 @@ async def test_apply_preference_update_rejects_invalid_input(
 ):
     with pytest.raises(TypeError):
         await service.apply_preference_update("invalid")
+
+
+@pytest.mark.asyncio
+async def test_delete_profile_delegates_to_repository(
+    service,
+    repository,
+):
+    repository.delete_profile = AsyncMock()
+
+    await service.delete_profile()
+
+    repository.delete_profile.assert_awaited_once_with()

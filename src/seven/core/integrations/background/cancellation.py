@@ -1,4 +1,3 @@
-
 """Background task cancellation management."""
 
 from uuid import UUID
@@ -50,7 +49,11 @@ class BackgroundTaskCancellationManager:
         if cancelled and self._progress_tracker is not None:
             progress = await self._progress_tracker.get(task_id)
 
-            if progress is not None:
+            if progress is not None and progress.status not in {
+                BackgroundTaskStatus.COMPLETED,
+                BackgroundTaskStatus.FAILED,
+                BackgroundTaskStatus.CANCELLED,
+            }:
                 await self._progress_tracker.update_status(
                     task_id,
                     BackgroundTaskStatus.CANCELLED,
@@ -61,5 +64,8 @@ class BackgroundTaskCancellationManager:
 
     async def shutdown(self, cancel_running: bool = False) -> None:
         """Shut down the worker pool."""
+
+        if not isinstance(cancel_running, bool):
+            raise TypeError("cancel_running must be a boolean.")
 
         await self._worker_pool.stop(cancel_running=cancel_running)

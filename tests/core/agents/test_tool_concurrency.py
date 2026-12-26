@@ -33,12 +33,21 @@ class ConcurrentTool(Tool):
         self.delay = delay
         self.active_count = 0
         self.max_active_count = 0
+        self.max_worker_task_count = 0
 
     @property
     def definition(self) -> ToolDefinition:
         return self._definition
 
     async def execute(self, call: ToolCall) -> ToolResult:
+        worker_task_count = sum(
+            task.get_name() == "tool-batch-worker"
+            for task in asyncio.all_tasks()
+        )
+        self.max_worker_task_count = max(
+            self.max_worker_task_count,
+            worker_task_count,
+        )
         self.active_count += 1
         self.max_active_count = max(
             self.max_active_count,
@@ -153,6 +162,17 @@ async def test_execute_many_respects_concurrency_limit():
 
 
 @pytest.mark.asyncio
+async def test_execute_many_bounds_task_creation_for_large_batches():
+    tool = ConcurrentTool(delay=0)
+    engine = create_engine(tool, max_concurrency=3)
+
+    results = await engine.execute_many(create_calls(1000))
+
+    assert len(results) == 1000
+    assert tool.max_worker_task_count <= 3
+
+
+@pytest.mark.asyncio
 async def test_execute_many_supports_single_call():
     engine = create_engine(ConcurrentTool())
     calls = create_calls(1)
@@ -205,6 +225,7 @@ async def test_execute_many_propagates_parent_context():
     task_id = ToolCall(tool_name="concurrent_tool").call_id
 
     context = ToolExecutionContext(
+        task_id=task_id,
         metadata={"source": "batch_test"},
     )
 
@@ -216,7 +237,7 @@ async def test_execute_many_propagates_parent_context():
     for result in results:
         execution_context = result.metadata["execution_context"]
 
-        assert execution_context["task_id"] is None
+        assert execution_context["task_id"] == str(task_id)
         assert execution_context["metadata"]["source"] == "batch_test"
 
 
@@ -276,3 +297,6 @@ async def test_execute_many_propagates_cancellation():
 
     with pytest.raises(asyncio.CancelledError):
         await task
+
+    assert tool.active_count == 0
+    assert engine.metrics.active == 0

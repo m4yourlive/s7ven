@@ -15,7 +15,11 @@ class AudioDecoder:
         self,
         max_size: int = 25 * 1024 * 1024,
     ) -> None:
-        if max_size <= 0:
+        if (
+            isinstance(max_size, bool)
+            or not isinstance(max_size, int)
+            or max_size <= 0
+        ):
             raise ValueError("Maximum audio size must be positive.")
 
         self._max_size = max_size
@@ -32,6 +36,22 @@ class AudioDecoder:
 
         if not isinstance(audio_format, AudioFormat):
             raise AudioInputError("Unsupported audio format.")
+
+        # Reject oversized payloads before Base64 decoding allocates the
+        # decoded buffer. The length bound allows for Base64 padding.
+        maximum_encoded_size = 4 * ((self._max_size + 2) // 3)
+        if len(payload) > maximum_encoded_size:
+            raise AudioInputError(
+                "Audio file exceeds maximum allowed size."
+            )
+
+        if len(payload) % 4 == 0 and payload:
+            padding = len(payload) - len(payload.rstrip("="))
+            estimated_size = (len(payload) // 4) * 3 - min(padding, 2)
+            if estimated_size > self._max_size:
+                raise AudioInputError(
+                    "Audio file exceeds maximum allowed size."
+                )
 
         try:
             encoded = payload.encode("ascii")

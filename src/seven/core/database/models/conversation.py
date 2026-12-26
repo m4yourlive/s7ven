@@ -1,3 +1,4 @@
+
 """Conversation database model."""
 
 from __future__ import annotations
@@ -41,5 +42,5 @@ class Conversation(Base, TimestampMixin):
         back_populates="conversation",
         cascade="all, delete-orphan",
         passive_deletes=True,
-        order_by="Message.created_at",
+        order_by="(Message.created_at, Message.id)",
     )

@@ -1,14 +1,19 @@
-
-"""JavaScript-Python bridge for the S7VEN frontend."""
-
 from __future__ import annotations
 
 import asyncio
 import base64
 import logging
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from enum import Enum
+from math import isfinite
 from typing import Any
+from uuid import UUID
 
+import psutil
+
+from seven.core.agents.confirmation_manager import ConfirmationManager
 from seven.core.conversations.context_injector import ContextInjector
 from seven.core.conversations.conversation_service import ConversationService
 from seven.core.conversations.memory_consolidator import MemoryConsolidator
@@ -16,6 +21,9 @@ from seven.core.conversations.memory_retriever import MemoryRetriever
 from seven.core.conversations.memory_service import MemoryService
 from seven.core.conversations.message_service import MessageService
 from seven.core.conversations.user_profile_service import UserProfileService
+from seven.core.conversations.user_data_deletion_service import (
+    UserDataDeletionService,
+)
 from seven.core.database.repositories.user_profile_repository import (
     UserProfileRepository,
 )
@@ -24,13 +32,24 @@ from seven.core.voice.assistant import VoiceAssistant
 from seven.core.voice.capture.audio_decoder import AudioDecoder
 from seven.core.voice.capture.audio_validator import AudioValidator
 from seven.core.voice.models import AudioFormat
-
+from seven.core.config import ConfigurationManager
+from seven.gui.windows_startup import (
+    disable_startup,
+    enable_startup,
+    is_startup_enabled,
+)
+from seven.gui.windows_startup import (
+    disable_startup,
+    enable_startup,
+    is_startup_enabled,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class FrontendBridge:
     """Expose safe Python methods to the JavaScript frontend."""
+
 
     def __init__(
         self,
@@ -40,6 +59,16 @@ class FrontendBridge:
         database_session_manager_provider: (
             Callable[[], DatabaseSessionManager] | None
         ) = None,
+        confirmation_manager_provider: (
+            Callable[[], ConfirmationManager] | None
+        ) = None,
+        async_runner_provider: Callable[[], Any] | None = None,
+        user_data_deletion_service_provider: (
+            Callable[..., UserDataDeletionService] | None
+        ) = None,
+        config_manager_provider: (
+            Callable[[], ConfigurationManager] | None
+        ) = None,
     ) -> None:
         self._voice_assistant_provider = voice_assistant_provider
         self._voice_config_provider = voice_config_provider
@@ -47,9 +76,41 @@ class FrontendBridge:
         self._database_session_manager_provider = (
             database_session_manager_provider
         )
-
+        self._confirmation_manager_provider = (
+            confirmation_manager_provider
+        )
+        self._async_runner_provider = async_runner_provider
+        self._user_data_deletion_service_provider = (
+            user_data_deletion_service_provider
+        )
+        self._config_manager_provider = config_manager_provider
         self._audio_decoder = AudioDecoder()
         self._audio_validator = AudioValidator()
+
+    # ------------------------------------------------------------------
+    # Async execution
+    # ------------------------------------------------------------------
+
+    def _run_async(self, coroutine: Any) -> Any:
+        """Execute asynchronous work on the shared application event loop."""
+        if self._async_runner_provider is None:
+            return asyncio.run(coroutine)
+
+        try:
+            runner = self._async_runner_provider()
+
+            if runner is None:
+                return asyncio.run(coroutine)
+
+            return runner.run(coroutine)
+
+        except Exception:
+            close = getattr(coroutine, "close", None)
+
+            if callable(close):
+                close()
+
+            raise
 
     # ------------------------------------------------------------------
     # Application
@@ -69,6 +130,660 @@ class FrontendBridge:
             "success": True,
             "message": "Python bridge is connected.",
         }
+
+    # ------------------------------------------------------------------
+    # System metrics
+    # ------------------------------------------------------------------
+
+    def get_system_metrics(self) -> dict[str, Any]:
+        """Return current system resource metrics."""
+        try:
+            cpu_percent = psutil.cpu_percent(interval=None)
+            memory = psutil.virtual_memory()
+            network = psutil.net_io_counters()
+
+            uptime_seconds = max(
+                0,
+                int(time.time() - psutil.boot_time()),
+            )
+
+            return {
+                "success": True,
+                "cpu_percent": round(cpu_percent, 1),
+                "memory_percent": round(memory.percent, 1),
+                "memory_used_bytes": memory.used,
+                "memory_total_bytes": memory.total,
+                "network_sent_bytes": (
+                    network.bytes_sent if network else 0
+                ),
+                "network_received_bytes": (
+                    network.bytes_recv if network else 0
+                ),
+                "uptime_seconds": uptime_seconds,
+            }
+
+        except Exception:
+            logger.exception("Failed to retrieve system metrics.")
+            return {
+                "success": False,
+                "error": "System metrics are unavailable.",
+            }
+
+    # ------------------------------------------------------------------
+    # Confirmation workflow
+    # ------------------------------------------------------------------
+
+    def list_pending_confirmations(self) -> dict[str, Any]:
+        """Return pending tool confirmations in a frontend-safe format."""
+        if self._confirmation_manager_provider is None:
+            return {
+                "success": False,
+                "error": "Confirmation manager is not configured.",
+                "confirmations": [],
+            }
+
+        try:
+            manager = self._confirmation_manager_provider()
+            requests = manager.list_pending()
+
+            confirmations = [
+                {
+                    "request_id": str(request.request_id),
+                    "tool_name": request.tool_name,
+                    "arguments": self._serialize_confirmation_value(
+                        request.arguments
+                    ),
+                    "created_at": request.created_at.isoformat(),
+                    "expires_at": request.expires_at.isoformat(),
+                    "status": request.status.value,
+                }
+                for request in requests
+            ]
+
+            return {
+                "success": True,
+                "confirmations": confirmations,
+            }
+
+        except Exception as exc:
+            logger.exception("Failed to list pending confirmations.")
+            return {
+                "success": False,
+                "error": str(exc),
+                "confirmations": [],
+            }
+
+    def resolve_confirmation(
+        self,
+        request_id: str,
+        approved: bool,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Resolve a pending confirmation from the frontend."""
+        if self._confirmation_manager_provider is None:
+            return {
+                "success": False,
+                "error": "Confirmation manager is not configured.",
+            }
+
+        if not isinstance(request_id, str):
+            return {
+                "success": False,
+                "error": "Confirmation request ID must be a string.",
+            }
+
+        try:
+            parsed_request_id = UUID(request_id)
+        except (ValueError, TypeError, AttributeError):
+            return {
+                "success": False,
+                "error": "Confirmation request ID is invalid.",
+            }
+
+        if not isinstance(approved, bool):
+            return {
+                "success": False,
+                "error": "Approval decision must be a boolean.",
+            }
+
+        if reason is not None and not isinstance(reason, str):
+            return {
+                "success": False,
+                "error": "Confirmation reason must be a string.",
+            }
+
+        normalized_reason = reason.strip() if reason else None
+
+        if normalized_reason and len(normalized_reason) > 500:
+            return {
+                "success": False,
+                "error": "Confirmation reason cannot exceed 500 characters.",
+            }
+
+        try:
+            manager = self._confirmation_manager_provider()
+            decision = manager.resolve(
+                request_id=parsed_request_id,
+                approved=approved,
+                decided_by="user",
+                reason=normalized_reason,
+            )
+
+            return {
+                "success": True,
+                "request_id": str(decision.request_id),
+                "status": decision.status.value,
+                "approved": decision.approved,
+            }
+
+        except Exception as exc:
+            logger.exception(
+                "Failed to resolve confirmation request %s.",
+                request_id,
+            )
+            return {
+                "success": False,
+                "error": str(exc),
+            }
+
+    @classmethod
+    def _serialize_confirmation_value(
+        cls,
+        value: Any,
+        *,
+        depth: int = 0,
+    ) -> Any:
+        """Convert confirmation arguments into bounded JSON-safe values."""
+        if depth >= 5:
+            return "<maximum nesting depth reached>"
+
+        if value is None or isinstance(value, (bool, int, str)):
+            if isinstance(value, str) and len(value) > 2000:
+                return value[:2000] + "...<truncated>"
+            return value
+
+        if isinstance(value, float):
+            return value if isfinite(value) else str(value)
+
+        if isinstance(value, UUID):
+            return str(value)
+
+        if isinstance(value, datetime):
+            return value.isoformat()
+
+        if isinstance(value, Enum):
+            return cls._serialize_confirmation_value(
+                value.value,
+                depth=depth + 1,
+            )
+
+        if isinstance(value, bytes):
+            return f"<binary data: {len(value)} bytes>"
+
+        if isinstance(value, Mapping):
+            result: dict[str, Any] = {}
+
+            for index, (key, item) in enumerate(value.items()):
+                if index >= 50:
+                    result["<truncated>"] = "Additional entries omitted."
+                    break
+
+                result[str(key)[:200]] = (
+                    cls._serialize_confirmation_value(
+                        item,
+                        depth=depth + 1,
+                    )
+                )
+
+            return result
+
+        if isinstance(value, (list, tuple, set, frozenset)):
+            items = list(value)
+            result = [
+                cls._serialize_confirmation_value(
+                    item,
+                    depth=depth + 1,
+                )
+                for item in items[:50]
+            ]
+
+            if len(items) > 50:
+                result.append("<additional items omitted>")
+
+            return result
+
+        return f"<unsupported value: {type(value).__name__}>"
+
+    # ------------------------------------------------------------------
+    # Conversation management
+    # ------------------------------------------------------------------
+
+    def _get_database_session_manager(self) -> Any:
+        """Return the configured database session manager."""
+        if self._database_session_manager_provider is None:
+            raise RuntimeError("Database session manager is not configured.")
+
+        return self._database_session_manager_provider()
+
+    async def _initialize_database(self, session_manager: Any) -> None:
+        """Initialize the database when required."""
+        is_initialized = getattr(session_manager, "is_initialized", None)
+
+        if is_initialized is False:
+            await session_manager.initialize()
+
+    @staticmethod
+    def _serialize_conversation(conversation: Any) -> dict[str, Any]:
+        """Convert a conversation model into frontend-safe data."""
+        created_at = getattr(conversation, "created_at", None)
+        updated_at = getattr(conversation, "updated_at", None)
+
+        return {
+            "id": str(conversation.id),
+            "title": conversation.title,
+            "description": getattr(conversation, "description", None),
+            "created_at": (
+                created_at.isoformat()
+                if isinstance(created_at, datetime)
+                else None
+            ),
+            "updated_at": (
+                updated_at.isoformat()
+                if isinstance(updated_at, datetime)
+                else None
+            ),
+        }
+
+    @staticmethod
+    def _serialize_message(message: Any) -> dict[str, Any]:
+        """Convert a message model into frontend-safe data."""
+        created_at = getattr(message, "created_at", None)
+
+        return {
+            "id": str(message.id),
+            "role": message.role,
+            "content": message.content,
+            "created_at": (
+                created_at.isoformat()
+                if isinstance(created_at, datetime)
+                else None
+            ),
+        }
+
+    def list_conversations(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Return recent conversations."""
+        if (
+            not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or not 1 <= limit <= 100
+        ):
+            return {
+                "success": False,
+                "error": "Limit must be between 1 and 100.",
+                "conversations": [],
+            }
+
+        if (
+            not isinstance(offset, int)
+            or isinstance(offset, bool)
+            or offset < 0
+        ):
+            return {
+                "success": False,
+                "error": "Offset must be a non-negative integer.",
+                "conversations": [],
+            }
+
+        try:
+            return self._run_async(
+                self._list_conversations_async(limit, offset)
+            )
+        except Exception as exc:
+            logger.exception("Failed to list conversations.")
+            return {
+                "success": False,
+                "error": str(exc),
+                "conversations": [],
+            }
+
+    async def _list_conversations_async(
+        self,
+        limit: int,
+        offset: int,
+    ) -> dict[str, Any]:
+        """Retrieve and serialize recent conversations."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            service = ConversationService(session)
+            conversations = await service.get_recent(
+                limit=limit,
+                offset=offset,
+            )
+
+            return {
+                "success": True,
+                "conversations": [
+                    self._serialize_conversation(item)
+                    for item in conversations
+                ],
+            }
+
+
+    def search_conversations(
+        self,
+        query: str,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Search conversations using the provided query."""
+        if not isinstance(query, str):
+            return {
+                "success": False,
+                "error": "Search query must be a string.",
+                "conversations": [],
+            }
+
+        normalized_query = query.strip()
+
+        if not normalized_query:
+            return {
+                "success": False,
+                "error": "Search query cannot be empty.",
+                "conversations": [],
+            }
+
+        if len(normalized_query) > 500:
+            return {
+                "success": False,
+                "error": "Search query cannot exceed 500 characters.",
+                "conversations": [],
+            }
+
+        if (
+            not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or not 1 <= limit <= 100
+        ):
+            return {
+                "success": False,
+                "error": "Limit must be between 1 and 100.",
+                "conversations": [],
+            }
+
+        if (
+            not isinstance(offset, int)
+            or isinstance(offset, bool)
+            or offset < 0
+        ):
+            return {
+                "success": False,
+                "error": "Offset must be a non-negative integer.",
+                "conversations": [],
+            }
+
+        try:
+            return self._run_async(
+                self._search_conversations_async(
+                    normalized_query,
+                    limit,
+                    offset,
+                )
+            )
+        except Exception as exc:
+            logger.exception("Failed to search conversations.")
+            return {
+                "success": False,
+                "error": str(exc),
+                "conversations": [],
+            }
+
+    async def _search_conversations_async(
+        self,
+        query: str,
+        limit: int,
+        offset: int,
+    ) -> dict[str, Any]:
+        """Search and serialize matching conversations."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            service = ConversationService(session)
+
+            results = await service.search(
+                query=query,
+                limit=limit,
+                offset=offset,
+            )
+
+            return {
+                "success": True,
+                "conversations": [
+                    self._serialize_conversation(item)
+                    for item in results
+                ],
+            }
+
+
+    def get_conversation(
+        self,
+        conversation_id: str,
+        limit: int = 500,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Return a conversation and its persisted messages."""
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            return {
+                "success": False,
+                "error": "Conversation ID must be a non-empty string.",
+            }
+
+        if (
+            not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or not 1 <= limit <= 500
+        ):
+            return {
+                "success": False,
+                "error": "Message limit must be between 1 and 500.",
+            }
+
+        if (
+            not isinstance(offset, int)
+            or isinstance(offset, bool)
+            or offset < 0
+        ):
+            return {
+                "success": False,
+                "error": "Offset must be a non-negative integer.",
+            }
+
+        try:
+            return self._run_async(
+                self._get_conversation_async(
+                    conversation_id.strip(),
+                    limit,
+                    offset,
+                )
+            )
+        except Exception as exc:
+            logger.exception(
+                "Failed to retrieve conversation %s.",
+                conversation_id,
+            )
+            return {
+                "success": False,
+                "error": str(exc),
+            }
+
+    async def _get_conversation_async(
+        self,
+        conversation_id: str,
+        limit: int,
+        offset: int,
+    ) -> dict[str, Any]:
+        """Retrieve a conversation and its messages."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            conversation_service = ConversationService(session)
+            conversation = await conversation_service.get(conversation_id)
+
+            if conversation is None:
+                return {
+                    "success": False,
+                    "error": "Conversation was not found.",
+                }
+
+            message_service = MessageService(session)
+            messages = await message_service.get_messages(
+                conversation_id,
+                limit=limit,
+                offset=offset,
+            )
+
+            return {
+                "success": True,
+                "conversation": self._serialize_conversation(conversation),
+                "messages": [
+                    self._serialize_message(message)
+                    for message in messages
+                ],
+            }
+
+    def rename_conversation(
+        self,
+        conversation_id: str,
+        new_title: str,
+    ) -> dict[str, Any]:
+        """Rename an existing conversation."""
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            return {
+                "success": False,
+                "error": "Conversation ID must be a non-empty string.",
+            }
+
+        if not isinstance(new_title, str):
+            return {
+                "success": False,
+                "error": "Conversation title must be a string.",
+            }
+
+        if not new_title.strip():
+            return {
+                "success": False,
+                "error": "Conversation title cannot be empty.",
+            }
+
+        try:
+            return self._run_async(
+                self._rename_conversation_async(
+                    conversation_id.strip(),
+                    new_title,
+                )
+            )
+        except Exception as exc:
+            logger.exception("Failed to rename conversation.")
+            return {
+                "success": False,
+                "error": str(exc),
+            }
+
+
+    async def _rename_conversation_async(
+        self,
+        conversation_id: str,
+        new_title: str,
+    ) -> dict[str, Any]:
+        """Rename and serialize a conversation."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            service = ConversationService(session)
+
+            conversation = await service.rename(
+                conversation_id,
+                new_title,
+            )
+
+            if conversation is None:
+                return {
+                    "success": False,
+                    "error": "Conversation was not found.",
+                }
+
+            # Explicitly load the deferred timestamp asynchronously.
+            await session.refresh(
+                conversation,
+                attribute_names=["updated_at"],
+            )
+
+            result = self._serialize_conversation(conversation)
+
+            await session.commit()
+
+            return {
+                "success": True,
+                "conversation": result,
+            }
+
+
+
+
+    def delete_conversation(
+        self,
+        conversation_id: str,
+    ) -> dict[str, Any]:
+        """Delete an existing conversation."""
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            return {
+                "success": False,
+                "error": "Conversation ID must be a non-empty string.",
+            }
+
+        try:
+            return self._run_async(
+                self._delete_conversation_async(conversation_id.strip())
+            )
+        except Exception as exc:
+            logger.exception("Failed to delete conversation.")
+            return {
+                "success": False,
+                "error": str(exc),
+            }
+
+    async def _delete_conversation_async(
+        self,
+        conversation_id: str,
+    ) -> dict[str, Any]:
+        """Delete a conversation and commit the change."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            service = ConversationService(session)
+            deleted = await service.delete(conversation_id)
+
+            if not deleted:
+                return {
+                    "success": False,
+                    "error": "Conversation was not found.",
+                }
+
+            await session.commit()
+
+            return {
+                "success": True,
+                "conversation_id": conversation_id,
+            }
 
     # ------------------------------------------------------------------
     # AI conversation
@@ -108,7 +823,7 @@ class FrontendBridge:
             }
 
         try:
-            return asyncio.run(
+            return self._run_async(
                 self._send_message_async(
                     message=normalized_message,
                     conversation_id=conversation_id,
@@ -133,50 +848,53 @@ class FrontendBridge:
             raise RuntimeError("Database session manager is not configured.")
 
         pipeline = self._ai_pipeline_provider()
-        session_manager = self._database_session_manager_provider()
+        session_manager = self._get_database_session_manager()
+
+        await self._initialize_database(session_manager)
 
         async with session_manager.session() as session:
+            conversation_service = ConversationService(session)
+
+            if conversation_id:
+                conversation = await conversation_service.get(
+                    conversation_id
+                )
+
+                if conversation is None:
+                    raise ValueError("Conversation was not found.")
+            else:
+                conversation = await conversation_service.create(
+                    title=message[:80] or "New Conversation"
+                )
+                conversation_id = str(conversation.id)
+
+            # Preserve the conversation independently of AI generation.
+            await session.commit()
+
+            message_service = MessageService(session)
+            memory_service = MemoryService(session)
+            memory_retriever = MemoryRetriever(memory_service)
+            context_injector = ContextInjector(memory_retriever)
+
+            user_profile = None
+
             try:
-                conversation_service = ConversationService(session)
-
-                if conversation_id:
-                    conversation = await conversation_service.get(
-                        conversation_id
+                async with session.begin_nested():
+                    profile_repository = UserProfileRepository(session)
+                    profile_service = UserProfileService(
+                        profile_repository
                     )
 
-                    if conversation is None:
-                        raise ValueError("Conversation was not found.")
-                else:
-                    conversation = await conversation_service.create(
-                        title=message[:80] or "New Conversation"
-                    )
-                    conversation_id = str(conversation.id)
-
-                message_service = MessageService(session)
-                memory_service = MemoryService(session)
-                memory_retriever = MemoryRetriever(memory_service)
-                context_injector = ContextInjector(memory_retriever)
-
-                # Retrieve and update the structured user profile.
-                user_profile = None
-
-                try:
-                    async with session.begin_nested():
-                        profile_repository = UserProfileRepository(session)
-                        profile_service = UserProfileService(
-                            profile_repository
-                        )
-
-                        user_profile = (
-                            await profile_service.extract_and_save(message)
-                        )
-
-                except Exception:
-                    logger.exception(
-                        "Automatic user profile extraction failed."
+                    user_profile = await profile_service.extract_and_save(
+                        message
                     )
 
-                # Generate the AI response with the latest user profile.
+            except Exception:
+                logger.exception(
+                    "Automatic user profile extraction failed."
+                )
+
+            try:
                 response = await pipeline.generate(
                     message,
                     message_service=message_service,
@@ -185,49 +903,290 @@ class FrontendBridge:
                     user_profile=user_profile,
                 )
 
-                # Consolidate memories without affecting the AI response.
+            except Exception as exc:
+                logger.exception(
+                    "AI generation failed for conversation %s.",
+                    conversation_id,
+                )
+
+                # Roll back any incomplete generation transaction.
+                await session.rollback()
+
+                # Preserve the user's message even when generation fails.
                 try:
-                    async with session.begin_nested():
-                        memory_consolidator = MemoryConsolidator(
-                            message_service=message_service,
-                            memory_service=memory_service,
-                        )
+                    recovery_message_service = MessageService(session)
 
-                        consolidation_result = (
-                            await memory_consolidator.consolidate_detailed(
-                                conversation_id
-                            )
-                        )
-
-                    logger.info(
-                        (
-                            "Automatic memory consolidation completed: "
-                            "created=%d, reinforced=%d, updated=%d, "
-                            "kept=%d, needs_review=%d."
-                        ),
-                        consolidation_result.created,
-                        consolidation_result.reinforced,
-                        consolidation_result.updated,
-                        consolidation_result.kept,
-                        consolidation_result.needs_review,
+                    await recovery_message_service.create(
+                        conversation_id=conversation_id,
+                        role="user",
+                        content=message,
                     )
+
+                    await session.commit()
 
                 except Exception:
+                    await session.rollback()
+
                     logger.exception(
-                        "Automatic memory consolidation failed."
+                        "Failed to persist the user message after AI failure."
                     )
 
+                    return {
+                        "success": False,
+                        "error": (
+                            "AI generation failed and the user message "
+                            "could not be saved."
+                        ),
+                        "conversation_id": conversation_id,
+                        "user_message_saved": False,
+                    }
+
+                return {
+                    "success": False,
+                    "error": (
+                        "Your message was saved, but S7VEN could not "
+                        "generate a response. Please try again."
+                    ),
+                    "conversation_id": conversation_id,
+                    "user_message_saved": True,
+                }
+
+            try:
+                async with session.begin_nested():
+                    memory_consolidator = MemoryConsolidator(
+                        message_service=message_service,
+                        memory_service=memory_service,
+                    )
+
+                    consolidation_result = (
+                        await memory_consolidator.consolidate_detailed(
+                            conversation_id
+                        )
+                    )
+
+                logger.info(
+                    (
+                        "Automatic memory consolidation completed: "
+                        "created=%d, reinforced=%d, updated=%d, "
+                        "kept=%d, needs_review=%d."
+                    ),
+                    consolidation_result.created,
+                    consolidation_result.reinforced,
+                    consolidation_result.updated,
+                    consolidation_result.kept,
+                    consolidation_result.needs_review,
+                )
+
+            except Exception:
+                logger.exception(
+                    "Automatic memory consolidation failed."
+                )
+
+            await session.commit()
+
+            return {
+                "success": True,
+                "message": message,
+                "reply": response.content,
+                "conversation_id": conversation_id,
+                "model": response.model,
+                "provider": response.provider,
+                "finish_reason": response.finish_reason,
+                "usage": response.usage,
+            }
+
+
+    # ------------------------------------------------------------------
+    # Memory management
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _serialize_memory(memory: Any) -> dict[str, Any]:
+        """Convert a persistent memory into frontend-safe data."""
+        return {
+            "id": str(memory.id),
+            "conversation_id": memory.conversation_id,
+            "content": memory.content,
+            "category": memory.category,
+            "importance": memory.importance,
+            "created_at": (
+                memory.created_at.isoformat()
+                if memory.created_at is not None
+                else None
+            ),
+            "updated_at": (
+                memory.updated_at.isoformat()
+                if memory.updated_at is not None
+                else None
+            ),
+        }
+
+    def list_memories(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Return a paginated list of persistent memories."""
+        if type(limit) is not int or not 1 <= limit <= 100:
+            return {
+                "success": False,
+                "error": "Limit must be between 1 and 100.",
+                "memories": [],
+            }
+
+        if type(offset) is not int or offset < 0:
+            return {
+                "success": False,
+                "error": "Offset must be a non-negative integer.",
+                "memories": [],
+            }
+
+        try:
+            return self._run_async(
+                self._list_memories_async(limit, offset)
+            )
+        except Exception:
+            logger.exception("Failed to list memories.")
+            return {
+                "success": False,
+                "error": "Failed to list memories.",
+                "memories": [],
+            }
+
+    async def _get_memory_statistics_async(self) -> dict[str, Any]:
+        """Retrieve aggregate statistics for persistent memories."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            service = MemoryService(session)
+            statistics = await service.repository.get_statistics()
+
+            return {
+                "success": True,
+                **statistics,
+            }
+
+    def get_memory_statistics(self) -> dict[str, Any]:
+        """Return aggregate statistics for persistent memories."""
+        try:
+            return self._run_async(
+                self._get_memory_statistics_async()
+            )
+        except Exception:
+            logger.exception("Failed to retrieve memory statistics.")
+            return {
+                "success": False,
+                "error": "Failed to retrieve memory statistics.",
+            }
+
+    async def _list_memories_async(
+        self,
+        limit: int,
+        offset: int,
+    ) -> dict[str, Any]:
+        """Retrieve and serialize persistent memories."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            service = MemoryService(session)
+            memories = await service.repository.get_all(
+                limit=limit,
+                offset=offset,
+            )
+
+            return {
+                "success": True,
+                "memories": [
+                    self._serialize_memory(memory)
+                    for memory in memories
+                ],
+            }
+
+    def delete_memory(self, memory_id: str) -> dict[str, Any]:
+        """Delete a persistent memory by ID."""
+        if not isinstance(memory_id, str) or not memory_id.strip():
+            return {
+                "success": False,
+                "error": "Memory ID must be a non-empty string.",
+            }
+
+        try:
+            return self._run_async(
+                self._delete_memory_async(memory_id.strip())
+            )
+        except Exception:
+            logger.exception("Failed to delete memory.")
+            return {
+                "success": False,
+                "error": "Failed to delete memory.",
+            }
+
+    async def _delete_memory_async(
+        self,
+        memory_id: str,
+    ) -> dict[str, Any]:
+        """Delete a memory and commit the transaction."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            service = MemoryService(session)
+
+            if not await service.delete(memory_id):
+                return {
+                    "success": False,
+                    "error": "Memory was not found.",
+                }
+
+            await session.commit()
+
+            return {
+                "success": True,
+                "memory_id": memory_id,
+            }
+
+    # ------------------------------------------------------------------
+    # User data management
+    # ------------------------------------------------------------------
+
+    def delete_all_user_data(self) -> dict[str, Any]:
+        """Delete all persisted user data."""
+        if self._user_data_deletion_service_provider is None:
+            return {
+                "success": False,
+                "error": "User data deletion service is not configured.",
+            }
+
+        try:
+            return self._run_async(
+                self._delete_all_user_data_async()
+            )
+        except Exception:
+            logger.exception("Failed to delete all user data.")
+            return {
+                "success": False,
+                "error": "Failed to delete user data.",
+            }
+
+    async def _delete_all_user_data_async(self) -> dict[str, Any]:
+        """Delete all user data within one database transaction."""
+        session_manager = self._get_database_session_manager()
+        await self._initialize_database(session_manager)
+
+        async with session_manager.session() as session:
+            try:
+                service = self._user_data_deletion_service_provider(
+                    session=session,
+                )
+
+                deleted_counts = await service.delete_all()
                 await session.commit()
 
                 return {
                     "success": True,
-                    "message": message,
-                    "reply": response.content,
-                    "conversation_id": conversation_id,
-                    "model": response.model,
-                    "provider": response.provider,
-                    "finish_reason": response.finish_reason,
-                    "usage": response.usage,
+                    "deleted": deleted_counts,
                 }
 
             except Exception:
@@ -339,7 +1298,7 @@ class FrontendBridge:
     ) -> dict[str, Any]:
         """Process audio through the synchronous JavaScript bridge."""
         try:
-            return asyncio.run(
+            return self._run_async(
                 self._process_audio_async(
                     payload=payload,
                     audio_format=audio_format,
@@ -446,4 +1405,97 @@ class FrontendBridge:
             return {
                 "success": False,
                 "error": str(exc),
+            }
+
+    # ------------------------------------------------------------------
+    # Application settings
+    # ------------------------------------------------------------------
+
+    def get_settings(self) -> dict[str, Any]:
+        """Return the current application settings."""
+        if self._config_manager_provider is None:
+            return {
+                "success": False,
+                "error": "Configuration manager is not configured.",
+            }
+
+        try:
+            return {
+                "success": True,
+                "language": "en",
+                "launch_on_startup": is_startup_enabled(),
+                "theme": "light",
+                "font_size": "medium",
+            }
+
+        except Exception:
+            logger.exception("Failed to retrieve application settings.")
+            return {
+                "success": False,
+                "error": "Failed to retrieve application settings.",
+            }
+
+    def save_settings(
+        self,
+        settings: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Save supported application settings."""
+        if self._config_manager_provider is None:
+            return {
+                "success": False,
+                "error": "Configuration manager is not configured.",
+            }
+
+        if not isinstance(settings, Mapping):
+            return {
+                "success": False,
+                "error": "Settings must be an object.",
+            }
+
+        startup_enabled = settings.get("launch_on_startup")
+
+        if not isinstance(startup_enabled, bool):
+            return {
+                "success": False,
+                "error": "Launch on startup must be a boolean.",
+            }
+
+        previous_startup = is_startup_enabled()
+
+        try:
+            config_manager = self._config_manager_provider()
+
+            if startup_enabled:
+                enable_startup()
+            else:
+                disable_startup()
+
+            try:
+                config_manager.save_runtime_auto_start(
+                    startup_enabled
+                )
+                config_manager.reload()
+
+            except Exception:
+                if previous_startup:
+                    enable_startup()
+                else:
+                    disable_startup()
+
+                raise
+
+            return {
+                "success": True,
+                "language": "en",
+                "launch_on_startup": is_startup_enabled(),
+                "theme": "light",
+                "font_size": "medium",
+                "message": "Settings saved successfully.",
+            }
+
+        except Exception:
+            logger.exception("Failed to save application settings.")
+            return {
+                "success": False,
+                "error": "Failed to save application settings.",
             }

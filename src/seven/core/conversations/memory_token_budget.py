@@ -110,6 +110,11 @@ class MemoryTokenBudgetManager:
 
         selected: list[MemoryContent] = []
 
+        rendered_length = (
+            len(self.CONTEXT_HEADER)
+            + len(self.CONTEXT_FOOTER)
+        )
+
         for memory in memories:
             content = getattr(memory, "content", None)
 
@@ -118,14 +123,30 @@ class MemoryTokenBudgetManager:
                     "Every memory must contain string content."
                 )
 
-            if not content.strip():
+            stripped_content = content.strip()
+
+            if not stripped_content:
                 continue
 
-            candidate = (*selected, memory)
-            rendered_context = self.render_context(candidate)
+            candidate_line_length = len(
+                f"- {stripped_content}"
+            )
 
-            if self.estimate_tokens(rendered_context) <= self._max_tokens:
+            separator_length = 1 if selected else 0
+
+            candidate_length = (
+                rendered_length
+                + separator_length
+                + candidate_line_length
+            )
+
+            estimated_tokens = math.ceil(
+                candidate_length / self._chars_per_token
+            )
+
+            if estimated_tokens <= self._max_tokens:
                 selected.append(memory)
+                rendered_length = candidate_length
 
         return tuple(selected)
 

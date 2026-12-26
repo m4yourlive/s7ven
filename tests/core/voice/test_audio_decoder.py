@@ -59,6 +59,35 @@ def test_rejects_payload_exceeding_maximum_size():
         decoder.decode(payload, AudioFormat.WAV)
 
 
+def test_rejects_oversized_payload_before_base64_decoding(monkeypatch):
+    from importlib import import_module
+
+    decoder_module = import_module(
+        "seven.core.voice.capture.audio_decoder"
+    )
+
+    decoder = AudioDecoder(max_size=4)
+    decode_called = False
+
+    def fail_if_decoded(*args, **kwargs):
+        nonlocal decode_called
+        decode_called = True
+        raise AssertionError("Base64 decoding should not run.")
+
+    monkeypatch.setattr(decoder_module.base64, "b64decode", fail_if_decoded)
+
+    with pytest.raises(AudioInputError, match="exceeds maximum"):
+        decoder.decode("A" * 100_000, AudioFormat.WAV)
+
+    assert decode_called is False
+
+
+@pytest.mark.parametrize("max_size", [True, 0, -1, 1.5, "100"])
+def test_rejects_invalid_maximum_size(max_size):
+    with pytest.raises(ValueError, match="Maximum audio size"):
+        AudioDecoder(max_size=max_size)
+
+
 def test_rejects_invalid_sample_rate(decoder):
     payload = base64.b64encode(b"audio").decode("ascii")
 

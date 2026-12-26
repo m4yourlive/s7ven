@@ -38,3 +38,11 @@ class ToolExecutionTimedOut(Event):
 
     result: ToolResult
     execution_id: UUID
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ToolExecutionCancelled(Event):
+    """Emitted when a tool execution is cancelled by its caller."""
+
+    result: ToolResult
+    execution_id: UUID

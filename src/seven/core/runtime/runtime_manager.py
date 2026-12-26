@@ -63,6 +63,15 @@ class RuntimeManager:
                     f"Cannot start while runtime is {self._state.value}"
                 )
 
+            if (
+                self._integration_manager is not None
+                and self._integration_manager.is_running
+            ):
+                raise RuntimeError(
+                    "Cannot start while integration services remain active. "
+                    "Stop the runtime before retrying startup."
+                )
+
             self._state = RuntimeState.STARTING
 
             try:
@@ -91,8 +100,9 @@ class RuntimeManager:
 
                 return True
 
-            except Exception as exc:
+            except Exception as startup_error:
                 self._state = RuntimeState.FAILED
+                cleanup_errors: list[Exception] = []
 
                 if (
                     self._integration_manager is not None
@@ -100,35 +110,45 @@ class RuntimeManager:
                 ):
                     try:
                         self._integration_manager.stop()
-                    except Exception:
-                        if self._logger_service is not None:
-                            self._logger_service.get_logger(
-                                "RuntimeManager"
-                            ).exception(
-                                "Integration rollback failed"
-                            )
+                    except Exception as cleanup_error:
+                        cleanup_errors.append(cleanup_error)
 
-                if self._logger_service is not None:
-                    if self._logger_service.is_running:
-                        self._logger_service.get_logger(
-                            "RuntimeManager"
-                        ).exception("Seven startup failed")
-
-                if self._event_bus is not None:
-                    self._event_bus.publish(
-                        RuntimeFailed(reason=str(exc))
-                    )
+                if (
+                    self._integration_manager is not None
+                    and not self._integration_manager.is_running
+                ):
+                    self._integration_manager = None
 
                 if (
                     self._logger_service is not None
                     and self._logger_service.is_running
                 ):
-                    self._logger_service.stop()
+                    try:
+                        self._logger_service.stop()
+                    except Exception as cleanup_error:
+                        cleanup_errors.append(cleanup_error)
 
-                self._integration_manager = None
-                self._logger_service = None
+                if (
+                    self._logger_service is not None
+                    and not self._logger_service.is_running
+                ):
+                    self._logger_service = None
+
+                if self._event_bus is not None:
+                    try:
+                        self._event_bus.publish(
+                            RuntimeFailed(reason=str(startup_error))
+                        )
+                    except Exception as cleanup_error:
+                        cleanup_errors.append(cleanup_error)
+
+                if cleanup_errors:
+                    raise ExceptionGroup(
+                        "Runtime startup and cleanup failed.",
+                        [startup_error, *cleanup_errors],
+                    ) from startup_error
+
                 self._event_bus = None
-
                 raise
 
     def stop(self) -> bool:
@@ -147,51 +167,73 @@ class RuntimeManager:
                 )
 
             self._state = RuntimeState.STOPPING
+            errors: list[Exception] = []
 
-            try:
-                if self._event_bus is not None:
+            if self._event_bus is not None:
+                try:
                     self._event_bus.publish(RuntimeStopping())
+                except Exception as error:
+                    errors.append(error)
 
-                if (
-                    self._logger_service is not None
-                    and self._logger_service.is_running
-                ):
+            if (
+                self._logger_service is not None
+                and self._logger_service.is_running
+            ):
+                try:
                     self._logger_service.get_logger(
                         "RuntimeManager"
                     ).info("Seven runtime shutting down")
+                except Exception as error:
+                    errors.append(error)
 
-                if (
-                    self._integration_manager is not None
-                    and self._integration_manager.is_running
-                ):
+            if (
+                self._integration_manager is not None
+                and self._integration_manager.is_running
+            ):
+                try:
                     self._integration_manager.stop()
+                except Exception as error:
+                    errors.append(error)
 
-                self._state = RuntimeState.STOPPED
+            integrations_stopped = (
+                self._integration_manager is None
+                or not self._integration_manager.is_running
+            )
 
-                if self._event_bus is not None:
-                    self._event_bus.publish(RuntimeStopped())
-
-                if (
-                    self._logger_service is not None
-                    and self._logger_service.is_running
-                ):
-                    self._logger_service.stop()
-
-                self._logger_service = None
-                self._event_bus = None
+            if integrations_stopped:
                 self._integration_manager = None
 
-                return True
+                if self._event_bus is not None:
+                    try:
+                        self._event_bus.publish(RuntimeStopped())
+                    except Exception as error:
+                        errors.append(error)
 
-            except Exception:
+            if (
+                self._logger_service is not None
+                and self._logger_service.is_running
+            ):
+                try:
+                    self._logger_service.stop()
+                except Exception as error:
+                    errors.append(error)
+
+            if (
+                self._logger_service is not None
+                and not self._logger_service.is_running
+            ):
+                self._logger_service = None
+
+            if errors:
                 self._state = RuntimeState.FAILED
+                raise ExceptionGroup(
+                    "Runtime shutdown failed.",
+                    errors,
+                )
 
-                if (
-                    self._logger_service is not None
-                    and self._logger_service.is_running
-                ):
-                    self._logger_service.get_logger(
-                        "RuntimeManager"
-                    ).exception("Seven shutdown failed")
+            self._state = RuntimeState.STOPPED
+            self._event_bus = None
+            self._integration_manager = None
+            self._logger_service = None
 
-                raise
+            return True
