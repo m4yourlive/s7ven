@@ -74,6 +74,60 @@ Screenshots will be added in a future documentation update.
 
 Python is not required when using the packaged Windows installer.
 
+## System Requirements
+
+S7VEN v0.1.0 runs on Windows and uses Ollama to run its default local AI model, Qwen 3.5.
+
+### Operating System
+- Windows 10 or later (64-bit).
+
+### Hardware Requirements
+
+| Component | Minimum | Recommended |
+|---|---|---|
+| Processor | Modern 64-bit CPU, 4 cores | 6 cores or more |
+| Memory | 8 GB (with Qwen 3.5 2B and configuration change) |  16 GB or more (default 4B model) |
+| Storage | 10 GB available space | SSD with 15 GB or more available |
+| Graphics | Integrated graphics supported | Compatible dedicated GPU for acceleration |
+| Internet | Required for initial downloads | Stable broadband connection |
+
+**AI Model Requirements**
+
+S7VEN v0.1.0 is preconfigured to use `qwen3.5:4b`, which requires approximately 3.3–4.0 GB of model storage.
+
+- 16 GB RAM is recommended for the default Qwen 3.5 4B model.
+- Systems with 8 GB RAM should use a smaller model, such as Qwen 3.5 2B, with a corresponding model configuration change.
+- A dedicated GPU is optional. Ollama can run models using the CPU, although response generation may be slower.
+
+Actual performance depends on CPU, available memory, GPU compatibility, and context length.
+
+### AI Runtime
+
+- [Ollama for Windows](https://ollama.com/download/windows)
+- Default model: `qwen3.5:4b`
+- Local API endpoint: `http://localhost:11434/v1`
+
+See the [Installation Guide](docs/INSTALLATION.md) for the complete setup instructions.
+
+## Security & Windows SmartScreen
+
+S7VEN v0.1.0 is currently distributed without a commercial code-signing certificate.
+
+Windows SmartScreen may display a "Windows protected your PC" warning because the application publisher has not been verified.
+
+This warning does not automatically indicate that the application contains malware.
+
+For your safety:
+
+- Download S7VEN only from the [official GitHub Releases](https://github.com/m4yourlive/s7ven/releases) page.
+- Verify the installer using the published SHA-256 checksum.
+- Do not install files obtained from unofficial sources.
+- Never disable Windows Defender or other antivirus protection to install S7VEN.
+
+Only proceed if you have verified the download and trust its source.
+
+**Official Release:** https://github.com/m4yourlive/s7ven/releases
+
 ## AI Provider Setup
 
 S7VEN supports two initial provider options:
