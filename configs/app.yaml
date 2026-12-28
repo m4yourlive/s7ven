@@ -15,10 +15,18 @@ storage:
 
 ai:
   mode: local
-  provider: ollama
-  model: qwen3.5:4b
-  api_base_url: http://localhost:11434/v1
+
+  # Cloud AI
+  provider: openai
+  model: gpt-4o-mini
+  api_base_url: null
   request_timeout: 60
+
+  # Local AI
+  local_runtime: ollama
+  local_model: qwen3.5:4b
+  local_base_url: http://localhost:11434
+  local_request_timeout: 120
 
 voice:
   enabled: false

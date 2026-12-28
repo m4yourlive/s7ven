@@ -1,5 +1,6 @@
 from seven.core.config.config_manager import ConfigurationManager
 from seven.core.config.config_schema import AppConfig
+from seven.core.config.credential_store import CredentialStore
 from seven.core.config.exceptions import (
     ConfigurationError,
     ConfigurationFileNotFoundError,
@@ -10,6 +11,7 @@ from seven.core.config.exceptions import (
 __all__ = [
     "ConfigurationManager",
     "AppConfig",
+    "CredentialStore",
     "ConfigurationError",
     "ConfigurationFileNotFoundError",
     "ConfigurationLoadError",

@@ -39,6 +39,9 @@ def main() -> int:
                 container.user_data_deletion_service
             ),
             config_manager_provider=lambda: container.config_manager(),
+            ai_configuration_coordinator_provider=lambda: (
+                container.ai_configuration_coordinator()
+            ),
         )
 
         try:

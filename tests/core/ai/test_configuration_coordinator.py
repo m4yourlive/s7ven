@@ -20,7 +20,7 @@ from seven.core.ai.prompts import DEFAULT_PROMPTS, PromptManager
 from seven.core.ai.runtimes import LocalRuntimeFactory
 from seven.core.config import AppConfig, ConfigurationManager
 from seven.core.config.config_schema import AIConfig
-
+from seven.core.config import CredentialStore
 
 class FakeLocalRuntime(LocalModelRuntime):
     """Provide a lightweight local runtime for coordinator tests."""
@@ -202,12 +202,15 @@ ai:
 @pytest.mark.asyncio
 async def test_invalid_configuration_preserves_active_provider(
     coordinator_components,
+    monkeypatch,
 ):
     components = coordinator_components
 
     original_provider = components["engine"].provider
     original_config = components["config_manager"].config.ai
     original_request_config = components["request_factory"].config
+
+    monkeypatch.setenv("SEVEN_AI__API_KEY", "")
 
     write_configuration(
         components["config_path"],
@@ -225,7 +228,6 @@ ai:
     assert components["engine"].provider is original_provider
     assert components["config_manager"].config.ai == original_config
     assert components["request_factory"].config is original_request_config
-
 
 @pytest.mark.asyncio
 async def test_failed_candidate_commit_preserves_active_state(
@@ -288,3 +290,141 @@ def test_coordinator_exposes_dependencies(
     assert coordinator.engine is components["engine"]
     assert coordinator.request_factory is components["request_factory"]
     assert coordinator.active_provider is components["initial_provider"]
+
+@pytest.mark.asyncio
+async def test_reload_uses_stored_api_key(
+    coordinator_components,
+    monkeypatch,
+):
+    components = coordinator_components
+    monkeypatch.setenv("SEVEN_AI__API_KEY", "")
+
+    write_configuration(
+        components["config_path"],
+        """
+ai:
+  mode: api
+  provider: openai
+  model: gpt-4o-mini
+""",
+    )
+
+    store = CredentialStore()
+    calls = []
+
+    def get_api_key(provider: str) -> str:
+        calls.append(provider)
+        return "test-keyring-key"
+
+    monkeypatch.setattr(store, "get_api_key", get_api_key)
+
+    coordinator = AIConfigurationCoordinator(
+        config_manager=components["config_manager"],
+        engine=components["engine"],
+        request_factory=components["request_factory"],
+        local_runtime_factory=components["runtime_factory"],
+        credential_store=store,
+    )
+
+    provider = await coordinator.reload()
+
+    assert isinstance(provider, OpenAIProvider)
+    assert components["engine"].provider is provider
+    assert calls == ["openai"]
+
+
+@pytest.mark.asyncio
+async def test_local_reload_does_not_read_credentials(
+    coordinator_components,
+    monkeypatch,
+):
+    components = coordinator_components
+
+    write_configuration(
+        components["config_path"],
+        """
+ai:
+  mode: local
+  local_runtime: test-runtime
+  local_model: test-model
+""",
+    )
+
+    store = CredentialStore()
+
+    def unexpected_read(provider: str) -> str:
+        pytest.fail("Local mode must not read credentials.")
+
+    monkeypatch.setattr(store, "get_api_key", unexpected_read)
+
+    coordinator = AIConfigurationCoordinator(
+        config_manager=components["config_manager"],
+        engine=components["engine"],
+        request_factory=components["request_factory"],
+        local_runtime_factory=components["runtime_factory"],
+        credential_store=store,
+    )
+
+    provider = await coordinator.reload()
+
+    assert isinstance(provider, LocalAIProvider)
+    assert components["engine"].provider is provider
+
+
+@pytest.mark.asyncio
+async def test_update_settings_persists_and_switches_provider(
+    coordinator_components,
+):
+    components = coordinator_components
+
+    provider = await components["coordinator"].update_settings({
+        "mode": "local",
+        "local_runtime": "test-runtime",
+        "local_model": "updated-model",
+    })
+
+    assert isinstance(provider, LocalAIProvider)
+    assert components["engine"].provider is provider
+
+    assert components["config_manager"].config.ai.mode == "local"
+    assert components["config_manager"].config.ai.local_model == (
+        "updated-model"
+    )
+    assert components["request_factory"].config.local_model == (
+        "updated-model"
+    )
+
+    saved_config = components["config_path"].read_text(
+        encoding="utf-8"
+    )
+
+    assert "updated-model" in saved_config
+
+
+@pytest.mark.asyncio
+async def test_failed_update_settings_preserves_yaml_and_active_state(
+    coordinator_components,
+):
+    components = coordinator_components
+
+    original_yaml = components["config_path"].read_text(
+        encoding="utf-8"
+    )
+    original_provider = components["engine"].provider
+    original_config = components["config_manager"].config.ai
+    original_request_config = components["request_factory"].config
+
+    with pytest.raises(AIConfigurationError):
+        await components["coordinator"].update_settings({
+            "mode": "local",
+            "local_runtime": "missing-runtime",
+            "local_model": "test-model",
+        })
+
+    assert components["config_path"].read_text(
+        encoding="utf-8"
+    ) == original_yaml
+
+    assert components["engine"].provider is original_provider
+    assert components["config_manager"].config.ai == original_config
+    assert components["request_factory"].config is original_request_config

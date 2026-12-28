@@ -171,3 +171,21 @@ def test_get_speech_speed_converts_speech_rate() -> None:
     config = SimpleNamespace(speech_rate=175)
 
     assert FrontendBridge._get_speech_speed(config) == 1.0
+
+def test_get_ai_settings_without_config_manager():
+    bridge = FrontendBridge()
+
+    result = bridge.get_ai_settings()
+
+    assert result == {
+        "success": False,
+        "error": "AI configuration is unavailable.",
+    }
+
+def test_get_ai_settings_never_exposes_api_key():
+    bridge = FrontendBridge()
+
+    result = bridge.get_ai_settings()
+
+    assert "api_key" not in result
+    assert "api_key_value" not in result

@@ -17,6 +17,7 @@ from seven.core.ai.providers.openai_compatible_provider import (
 from seven.core.config import AppConfig, ConfigurationManager
 from seven.core.di.container import SevenContainer
 from seven.core.ai.exceptions import AIConfigurationError
+import os
 
 def write_config(path: Path, provider: str) -> None:
     config = {
@@ -44,7 +45,13 @@ def write_config(path: Path, provider: str) -> None:
 
 
 @pytest.fixture
-def reload_container(tmp_path: Path):
+def reload_container(tmp_path: Path, monkeypatch):
+    """Create an isolated dependency injection environment."""
+
+    for name in os.environ:
+        if name.startswith("SEVEN_AI__"):
+            monkeypatch.delenv(name)
+
     config_path = tmp_path / "app.yaml"
     write_config(config_path, "openai")
 
@@ -67,7 +74,6 @@ def reload_container(tmp_path: Path):
         asyncio.run(engine.close())
 
     container.config_manager.reset_override()
-
 
 def test_ai_dependency_graph_uses_shared_instances(
     reload_container,
@@ -281,3 +287,13 @@ async def test_coordinator_rejects_reload_after_engine_shutdown(
         await coordinator.reload()
 
     assert engine.is_closed is True
+
+def test_credential_store_is_singleton_and_injected(reload_container):
+    """Ensure the shared credential store is injected into the AI coordinator."""
+    container, _ = reload_container
+
+    credential_store = container.credential_store()
+    coordinator = container.ai_configuration_coordinator()
+
+    assert container.credential_store() is credential_store
+    assert coordinator._credential_store is credential_store

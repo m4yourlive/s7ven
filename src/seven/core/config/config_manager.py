@@ -118,6 +118,7 @@ class ConfigurationManager:
         """Reload configuration without discarding the active version."""
         return self.load()
 
+
     def save_runtime_auto_start(self, enabled: bool) -> None:
         """Persist the Windows startup preference to the YAML file."""
         if not isinstance(enabled, bool):
@@ -141,10 +142,7 @@ class ConfigurationManager:
                 exist_ok=True,
             )
 
-            with temporary_path.open(
-                "w",
-                encoding="utf-8",
-            ) as file:
+            with temporary_path.open("w", encoding="utf-8") as file:
                 yaml.safe_dump(
                     data,
                     file,
@@ -165,6 +163,87 @@ class ConfigurationManager:
             raise ConfigurationLoadError(
                 f"Failed to save startup configuration: {exc}"
             ) from exc
+
+    def save_ai_configuration(
+        self,
+        updates: dict[str, Any],
+    ) -> None:
+        """Atomically persist non-secret AI configuration values."""
+        if not isinstance(updates, dict):
+            raise TypeError("updates must be a dictionary.")
+
+        if "api_key" in updates:
+            raise ValueError(
+                "API keys must never be stored in the configuration file."
+            )
+
+        data = self._load_yaml()
+
+        ai_data = data.get("ai")
+        if not isinstance(ai_data, dict):
+            ai_data = {}
+            data["ai"] = ai_data
+
+        ai_data.update(deepcopy(updates))
+
+        temporary_path = self.config_path.with_name(
+            f".{self.config_path.name}.tmp"
+        )
+
+        try:
+            self.config_path.parent.mkdir(
+                parents=True,
+                exist_ok=True,
+            )
+
+            with temporary_path.open("w", encoding="utf-8") as file:
+                yaml.safe_dump(
+                    data,
+                    file,
+                    allow_unicode=True,
+                    sort_keys=False,
+                )
+                file.flush()
+                os.fsync(file.fileno())
+
+            os.replace(temporary_path, self.config_path)
+
+        except (OSError, yaml.YAMLError) as exc:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+            raise ConfigurationLoadError(
+                f"Failed to save AI configuration: {exc}"
+            ) from exc
+
+    def validate_ai_updates(
+        self,
+        updates: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Validate AI configuration updates without activating them."""
+        if not isinstance(updates, dict):
+            raise TypeError("updates must be a dictionary.")
+
+        if "api_key" in updates:
+            raise ValueError(
+                "API keys must be stored in the credential store."
+            )
+
+        current_data = self.config.model_dump(mode="python")
+        ai_data = current_data.get("ai", {})
+        ai_data.update(deepcopy(updates))
+        current_data["ai"] = ai_data
+
+        try:
+            validated = self.schema.model_validate(current_data)
+        except Exception as exc:
+            raise ConfigurationLoadError(
+                f"Invalid AI configuration updates: {exc}"
+            ) from exc
+
+        return validated.model_dump(mode="python")["ai"]
 
     def get(
         self,

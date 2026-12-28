@@ -29,7 +29,7 @@ from seven.core.ai.providers.openai_compatible_provider import (
 from seven.core.ai.providers.openai_provider import OpenAIProvider
 from seven.core.ai.request_factory import GenerationRequestFactory
 from seven.core.ai.runtimes import LocalRuntimeFactory, OllamaRuntime
-from seven.core.config import AppConfig, ConfigurationManager
+from seven.core.config import AppConfig, ConfigurationManager, CredentialStore
 from seven.core.config.config_schema import AIConfig
 from seven.core.conversations import (
     ConversationService,
@@ -114,8 +114,13 @@ def create_ai_config(
 
 
 def get_ai_model(config_manager: ConfigurationManager) -> str:
-    """Resolve the configured model for autonomous reasoning."""
-    return config_manager.config.ai.model
+    """Resolve the active model for autonomous reasoning."""
+    config = config_manager.config.ai
+
+    if config.mode == "local":
+        return config.local_model
+
+    return config.model
 
 
 def create_database_config(
@@ -312,6 +317,8 @@ class SevenContainer(containers.DeclarativeContainer):
         schema=AppConfig,
         dotenv_path=application_paths.dotenv_path,
     )
+
+    credential_store = providers.Singleton(CredentialStore)
 
     # Logging and Events
     logger_service = providers.Singleton(
@@ -597,6 +604,7 @@ class SevenContainer(containers.DeclarativeContainer):
         engine=ai_engine,
         request_factory=generation_request_factory,
         local_runtime_factory=local_runtime_factory,
+        credential_store=credential_store,
     )
 
     # Voice Providers
