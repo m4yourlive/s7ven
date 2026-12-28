@@ -44,6 +44,8 @@ from seven.gui.windows_startup import (
     is_startup_enabled,
 )
 
+from seven.core.ai.discovery.ollama_discovery import OllamaModelDiscovery
+
 logger = logging.getLogger(__name__)
 
 
@@ -57,6 +59,7 @@ class FrontendBridge:
         voice_config_provider: Callable[[], Any] | None = None,
         ai_pipeline_provider: Callable[[], Any] | None = None,
         ai_configuration_coordinator_provider: Callable | None = None,
+        ollama_model_discovery_provider: Callable[..., OllamaModelDiscovery] | None = None,
         database_session_manager_provider: (
             Callable[[], DatabaseSessionManager] | None
         ) = None,
@@ -90,6 +93,7 @@ class FrontendBridge:
         self._ai_configuration_coordinator_provider = (
             ai_configuration_coordinator_provider
         )
+        self._ollama_model_discovery_provider = ollama_model_discovery_provider
 
     # ------------------------------------------------------------------
     # Async execution
@@ -244,6 +248,60 @@ class FrontendBridge:
             return {
                 "success": False,
                 "error": "Failed to save AI settings.",
+            }
+
+    def discover_local_models(self) -> dict[str, Any]:
+        """Discover locally installed AI models."""
+        if self._config_manager_provider is None:
+            return {
+                "success": False,
+                "error": "Configuration manager is unavailable.",
+            }
+
+        if self._ollama_model_discovery_provider is None:
+            return {
+                "success": False,
+                "error": "Model discovery service is unavailable.",
+            }
+
+        try:
+            config = self._config_manager_provider().config.ai
+
+            if config.local_runtime != "ollama":
+                return {
+                    "success": False,
+                    "error": "Unsupported local runtime.",
+                }
+
+            discovery = self._ollama_model_discovery_provider(
+                base_url=config.local_base_url,
+                timeout=10.0,
+            )
+
+            result = self._run_async(discovery.discover())
+
+            return {
+                "success": result.status == "available",
+                "status": result.status,
+                "provider": result.provider,
+                "source": result.source,
+                "models": [
+                    {
+                        "id": model.id,
+                        "name": model.name,
+                        "provider": model.provider,
+                        "source": model.source,
+                    }
+                    for model in result.models
+                ],
+                "error": result.error,
+            }
+
+        except Exception:
+            logger.exception("Failed to discover local AI models.")
+            return {
+                "success": False,
+                "error": "Failed to discover local AI models.",
             }
 
     # ------------------------------------------------------------------

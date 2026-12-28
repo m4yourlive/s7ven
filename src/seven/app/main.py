@@ -49,6 +49,9 @@ def main() -> int:
             ai_configuration_coordinator_provider=lambda: (
                 container.ai_configuration_coordinator()
             ),
+            ollama_model_discovery_provider=lambda **kwargs: (
+                container.ollama_model_discovery(**kwargs)
+            ),           
         )
 
         try:

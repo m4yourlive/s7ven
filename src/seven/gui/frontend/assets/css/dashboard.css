@@ -1,10 +1,10 @@
 /* =========================================================
    S7VEN — Home dashboard redesign
-   Dimuat SETELAH style.css. Hanya visual; tidak ada logic.
-   Semua warna/ukuran memakai token dari tokens.css.
+   Loaded after style.css. Visual styles only; no application logic.
+   Colors and dimensions use tokens from tokens.css.
    ========================================================= */
 
-/* ---------- Base & ikon ---------- */
+/* ---------- Base & icon ---------- */
 body {
     background: var(--color-background);
     color: var(--color-primary);
@@ -35,7 +35,7 @@ body {
     50%      { box-shadow: 0 0 0 10px transparent; }
 }
 
-/* ---------- Sidebar (gelap) ---------- */
+/* ---------- Sidebar (dark) ---------- */
 .app-container .sidebar {
     width: var(--sidebar-width);
     margin: var(--space-3) 0 var(--space-3) var(--space-3);
@@ -85,7 +85,7 @@ body {
     flex-direction: column;
     gap: var(--space-1);
 }
-/* Heading lama tetap ada di DOM (aksesibilitas), tidak ditampilkan */
+/* Keep the original headings in the DOM for accessibility, but visually hide them. */
 .sidebar .navigation-heading {
     position: absolute;
     width: 1px; height: 1px;
@@ -250,7 +250,7 @@ body {
     box-shadow: var(--shadow-sm);
 }
 
-/* ---------- Home: grid utama ---------- */
+/* ---------- Home: main grid ---------- */
 #new-session-page {
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--side-panel-width);
@@ -270,7 +270,7 @@ body {
     padding: 0 var(--space-6) var(--space-6);
     align-items: start;
 }
-/* class .workspace punya display sendiri — jangan sampai atribut hidden kalah */
+/* class .workspace has own display — careful of atribut hidden  */
 #new-session-page[hidden] { display: none; }
 
 #new-session-page > .welcome-section  { grid-area: welcome; }
@@ -281,7 +281,7 @@ body {
 #new-session-page > .insight-panels   { grid-area: side; }
 #new-session-page > .workspace-footer { grid-area: footer; }
 
-/* ---------- Sapaan ---------- */
+/* ---------- Greeting ---------- */
 .welcome-section {
     position: relative;
     padding-left: var(--space-5);
@@ -363,7 +363,7 @@ body {
 .orb-corner-bl { bottom: 6px; left: 6px;  border-bottom-width: 2px; border-left-width: 2px; }
 .orb-corner-br { bottom: 6px; right: 6px; border-bottom-width: 2px; border-right-width: 2px; }
 
-/* ---------- Panel / kartu umum ---------- */
+/* ---------- Panel / general card ---------- */
 .panel {
     background: var(--color-surface);
     border: var(--border-width) var(--border-style) var(--color-border);
@@ -448,7 +448,7 @@ kbd {
     outline-offset: 2px;
 }
 
-/* ---------- Percakapan ---------- */
+/* ---------- Conversation ---------- */
 #new-session-page .conversation-area {
     min-height: 190px;
     max-height: 340px;
@@ -562,7 +562,7 @@ kbd {
     color: var(--color-muted);
 }
 
-/* ---------- Panel kanan ---------- */
+/* ---------- Right-side panels ---------- */
 .insight-panels {
     display: flex;
     flex-direction: column;
@@ -677,7 +677,7 @@ kbd {
     color: var(--color-muted);
 }
 
-/* ---------- Responsif ---------- */
+/* ---------- Responsive ---------- */
 @media (max-width: 1100px) {
     #new-session-page {
         grid-template-columns: minmax(0, 1fr);
@@ -1354,7 +1354,7 @@ body::-webkit-scrollbar,
     margin: 0 0 24px;
     color: #666666;
     font-family: "Share Tech Mono", monospace;
-    font-size: 13px;
+    font-size: 16px;
     line-height: 1.7;
 }
 
@@ -1369,7 +1369,7 @@ body::-webkit-scrollbar,
     border-radius: 2px;
     outline: none;
     font-family: "Share Tech Mono", monospace;
-    font-size: 13px;
+    font-size: 16px;
     transition: border-color 160ms ease;
 }
 
@@ -1394,7 +1394,7 @@ body::-webkit-scrollbar,
     border-radius: 2px;
     cursor: pointer;
     font-family: "Share Tech Mono", monospace;
-    font-size: 12px;
+    font-size: 14px;
     transition:
         background 160ms ease,
         color 160ms ease,
