@@ -428,3 +428,53 @@ async def test_failed_update_settings_preserves_yaml_and_active_state(
     assert components["engine"].provider is original_provider
     assert components["config_manager"].config.ai == original_config
     assert components["request_factory"].config is original_request_config
+
+
+@pytest.mark.asyncio
+async def test_failed_update_settings_rolls_back_yaml_and_credentials(
+    coordinator_components,
+    monkeypatch,
+):
+    components = coordinator_components
+    config_manager = components["config_manager"]
+
+    store = CredentialStore()
+    store.set_api_key("openai", "original-api-key")
+
+    coordinator = AIConfigurationCoordinator(
+        config_manager=config_manager,
+        engine=components["engine"],
+        request_factory=components["request_factory"],
+        local_runtime_factory=components["runtime_factory"],
+        credential_store=store,
+    )
+
+    original_yaml = components["config_path"].read_bytes()
+    original_provider = components["engine"].provider
+    original_config = config_manager.config
+    original_request_config = components["request_factory"].config
+
+    def fail_commit(candidate):
+        raise RuntimeError("Simulated commit failure")
+
+    monkeypatch.setattr(
+        config_manager,
+        "commit_candidate",
+        fail_commit,
+    )
+
+    with pytest.raises(RuntimeError, match="commit failure"):
+        await coordinator.update_settings(
+            {
+                "mode": "api",
+                "provider": "openai",
+                "model": "gpt-4o-mini",
+            },
+            api_key="replacement-api-key",
+        )
+
+    assert components["config_path"].read_bytes() == original_yaml
+    assert store.get_api_key("openai") == "original-api-key"
+    assert components["engine"].provider is original_provider
+    assert config_manager.config is original_config
+    assert components["request_factory"].config is original_request_config

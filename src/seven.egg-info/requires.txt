@@ -19,3 +19,5 @@ faster-whisper>=1.2.1
 piper-tts>=1.9.2
 av<19,>=18.1.1
 keyring>=25.0
+pyside6>=6.12.1
+qtpy>=2.4.3

@@ -24,6 +24,13 @@ def main() -> int:
 
         runtime_manager = container.runtime_manager()
 
+        if not container.config_manager().is_loaded:
+            container.config_manager().load()
+
+        async_runner.run(
+            container.database_manager().initialize()
+        )
+
         bridge = FrontendBridge(
             voice_assistant_provider=lambda: container.voice_assistant(),
             voice_config_provider=lambda: container.config_manager().config.voice,
