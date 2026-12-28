@@ -53,6 +53,8 @@ src/seven/core/ai/pipeline.py
 src/seven/core/ai/request_factory.py
 src/seven/core/ai/retry_policy.py
 src/seven/core/ai/streaming.py
+src/seven/core/ai/discovery/models.py
+src/seven/core/ai/discovery/ollama_discovery.py
 src/seven/core/ai/interfaces/__init__.py
 src/seven/core/ai/interfaces/local_runtime.py
 src/seven/core/ai/interfaces/provider.py

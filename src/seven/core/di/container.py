@@ -40,7 +40,12 @@ from seven.core.conversations import (
 from seven.core.conversations.user_data_deletion_service import (
     UserDataDeletionService,
 )
-from seven.core.database import DatabaseConfig, DatabaseSessionManager
+from seven.core.database import (
+    DatabaseConfig,
+    DatabaseManager,
+    DatabaseSessionManager,
+)
+
 from seven.core.database.repositories import (
     ConversationRepository,
     MemoryRepository,
@@ -355,9 +360,14 @@ class SevenContainer(containers.DeclarativeContainer):
         config_manager,
     )
 
-    database_session_manager = providers.Singleton(
-        DatabaseSessionManager,
+    database_manager = providers.Singleton(
+        DatabaseManager,
         config=database_config,
+    )
+
+    database_session_manager = providers.Callable(
+        lambda manager: manager.session_manager,
+        database_manager,
     )
 
     # Repositories

@@ -323,6 +323,27 @@ const settingsResetButton = document.getElementById("settings-reset");
 const settingsSaveStatus = document.getElementById("settings-save-status");
 const startupSetting = document.getElementById("startup-setting");
 
+/* AI Configuration */
+
+const aiModeSetting = document.getElementById("ai-mode-setting");
+const aiProviderSetting = document.getElementById("ai-provider-setting");
+const aiModelSetting = document.getElementById("ai-model-setting");
+const aiBaseUrlSetting = document.getElementById("ai-base-url-setting");
+const aiApiKeySetting = document.getElementById("ai-api-key-setting");
+const aiRuntimeSetting = document.getElementById("ai-runtime-setting");
+
+const aiProviderGroup = document.getElementById("ai-provider-group");
+const aiApiKeyGroup = document.getElementById("ai-api-key-group");
+const aiRuntimeGroup = document.getElementById("ai-runtime-group");
+const aiSettingsSaveButton = document.getElementById(
+    "ai-settings-save"
+);
+
+const aiSettingsSaveStatus = document.getElementById(
+    "ai-settings-save-status"
+);
+
+
 let savedSettings = null;
 let isSettingsSaving = false;
 
@@ -502,6 +523,327 @@ function initializeSettingsInterface() {
     );
 
     updateSettingsButtons();
+}
+
+/* =========================================
+   AI CONFIGURATION MANAGEMENT
+========================================= */
+
+let savedAISettings = null;
+let aiSettingsDraft = null;
+let isAISettingsSaving = false;
+let aiSettingsLoaded = false;
+let activeAIMode = "api";
+
+function getAISettingsValues() {
+    if (!aiSettingsDraft) {
+        return null;
+    }
+
+    return {
+        mode: aiModeSetting?.value || "api",
+        provider: aiProviderSetting?.value || "openai",
+        model: aiSettingsDraft.model,
+        local_model: aiSettingsDraft.local_model,
+        api_base_url: aiSettingsDraft.api_base_url,
+        local_base_url: aiSettingsDraft.local_base_url,
+        local_runtime: aiRuntimeSetting?.value || "ollama",
+        api_key: aiApiKeySetting?.value || "",
+    };
+}
+
+function hasUnsavedAISettings() {
+    if (!savedAISettings || !aiSettingsDraft) {
+        return false;
+    }
+
+    const current = getAISettingsValues();
+
+    return (
+        current.mode !== savedAISettings.mode ||
+        current.provider !== savedAISettings.provider ||
+        current.model !== savedAISettings.model ||
+        current.local_model !== savedAISettings.local_model ||
+        current.api_base_url !== savedAISettings.api_base_url ||
+        current.local_base_url !== savedAISettings.local_base_url ||
+        current.local_runtime !== savedAISettings.local_runtime ||
+        Boolean(current.api_key)
+    );
+}
+
+function updateAISettingsVisibility() {
+    const isLocal = aiModeSetting?.value === "local";
+
+    if (aiProviderGroup) {
+        aiProviderGroup.hidden = isLocal;
+    }
+
+    if (aiApiKeyGroup) {
+        aiApiKeyGroup.hidden = isLocal;
+    }
+
+    if (aiRuntimeGroup) {
+        aiRuntimeGroup.hidden = !isLocal;
+    }
+
+    if (aiModelSetting) {
+        aiModelSetting.value = isLocal
+            ? aiSettingsDraft?.local_model || ""
+            : aiSettingsDraft?.model || "";
+
+        aiModelSetting.placeholder = isLocal
+            ? "qwen3.5:4b"
+            : "gpt-4o-mini";
+    }
+
+    if (aiBaseUrlSetting) {
+        aiBaseUrlSetting.value = isLocal
+            ? aiSettingsDraft?.local_base_url || ""
+            : aiSettingsDraft?.api_base_url || "";
+
+        aiBaseUrlSetting.placeholder = isLocal
+            ? "http://localhost:11434"
+            : "https://api.example.com/v1";
+    }
+}
+
+function captureAISettingsDraft(
+    mode = aiModeSetting?.value || "api"
+) {
+    if (!aiSettingsDraft) {
+        return;
+    }
+
+    const isLocal = mode === "local";
+
+    if (isLocal) {
+        aiSettingsDraft.local_model =
+            aiModelSetting?.value.trim() || "";
+
+        aiSettingsDraft.local_base_url =
+            aiBaseUrlSetting?.value.trim() || null;
+    } else {
+        aiSettingsDraft.model =
+            aiModelSetting?.value.trim() || "";
+
+        aiSettingsDraft.api_base_url =
+            aiBaseUrlSetting?.value.trim() || null;
+    }
+
+    aiSettingsDraft.provider =
+        aiProviderSetting?.value || "openai";
+
+    aiSettingsDraft.local_runtime =
+        aiRuntimeSetting?.value || "ollama";
+}
+
+function setAISettingsValues(settings) {
+    aiSettingsDraft = {
+        mode: settings.mode || "api",
+        provider: settings.provider || "openai",
+        model: settings.model || "",
+        local_model: settings.local_model || "",
+        api_base_url: settings.api_base_url || null,
+        local_base_url: settings.local_base_url || null,
+        local_runtime: settings.local_runtime || "ollama",
+    };
+
+    activeAIMode = aiSettingsDraft.mode;
+
+    if (aiModeSetting) {
+        aiModeSetting.value = activeAIMode;
+    }
+
+    if (aiProviderSetting) {
+        aiProviderSetting.value = aiSettingsDraft.provider;
+    }
+
+    if (aiRuntimeSetting) {
+        aiRuntimeSetting.value = aiSettingsDraft.local_runtime;
+    }
+
+    if (aiApiKeySetting) {
+        aiApiKeySetting.value = "";
+        aiApiKeySetting.placeholder = settings.api_key_configured
+            ? "API key already configured"
+            : "Enter a new API key";
+    }
+
+    updateAISettingsVisibility();
+    updateAISettingsButtons();
+}
+
+async function loadAISettings() {
+    if (!bridgeReady) {
+        return false;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.get_ai_settings !== "function") {
+        console.error("AI settings service unavailable.");
+        return false;
+    }
+
+    try {
+        const result = await api.get_ai_settings();
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to load AI settings."
+            );
+        }
+
+        setAISettingsValues(result);
+
+        savedAISettings = {
+            ...aiSettingsDraft,
+        };
+
+        aiSettingsLoaded = true;
+
+        return true;
+
+    } catch (error) {
+        showError(error, "Unable to load AI settings.");
+        return false;
+    }
+}
+
+async function saveAISettings() {
+    if (
+        !bridgeReady ||
+        !aiSettingsLoaded ||
+        !hasUnsavedAISettings() ||
+        isAISettingsSaving
+    ) {
+        return false;
+    }
+
+    const api = getBridgeAPI();
+
+    if (!api || typeof api.save_ai_settings !== "function") {
+        console.error("AI settings save service unavailable.");
+        return false;
+    }
+
+    captureAISettingsDraft();
+
+    const values = getAISettingsValues();
+
+    if (
+        values.mode === "local"
+            ? !values.local_model
+            : !values.model
+    ) {
+        showError(
+            new Error("Model identifier is required."),
+            "Invalid AI settings."
+        );
+        return false;
+    }
+
+    isAISettingsSaving = true;
+    updateAISettingsButtons("SAVING AI CONFIGURATION...");
+
+    try {
+        const result = await api.save_ai_settings(values);
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to save AI settings."
+            );
+        }
+
+        if (aiApiKeySetting) {
+            aiApiKeySetting.value = "";
+        }
+
+        return await loadAISettings();
+
+    } catch (error) {
+        showError(error, "Unable to save AI settings.");
+        return false;
+
+    } finally {
+        isAISettingsSaving = false;
+        updateAISettingsButtons();
+    }
+}
+
+function resetAISettings() {
+    if (!savedAISettings || isAISettingsSaving) {
+        return;
+    }
+
+    setAISettingsValues(savedAISettings);
+
+    if (aiApiKeySetting) {
+        aiApiKeySetting.value = "";
+    }
+}
+
+function initializeAISettingsInterface() {
+    aiModeSetting?.addEventListener("change", () => {
+        captureAISettingsDraft(activeAIMode);
+        activeAIMode = aiModeSetting.value;
+        updateAISettingsVisibility();
+        updateAISettingsButtons();
+    });
+
+    aiProviderSetting?.addEventListener("change", () => {
+        captureAISettingsDraft();
+        updateAISettingsButtons();
+    });
+
+    aiRuntimeSetting?.addEventListener("change", () => {
+        captureAISettingsDraft();
+        updateAISettingsButtons();
+    });
+
+    aiModelSetting?.addEventListener("input", () => {
+        captureAISettingsDraft();
+        updateAISettingsButtons();
+    });
+
+    aiBaseUrlSetting?.addEventListener("input", () => {
+        captureAISettingsDraft();
+        updateAISettingsButtons();
+    });
+
+    aiApiKeySetting?.addEventListener(
+        "input",
+        updateAISettingsButtons
+    );
+
+    aiSettingsSaveButton?.addEventListener(
+        "click",
+        saveAISettings
+    );
+
+    updateAISettingsVisibility();
+    updateAISettingsButtons();
+}
+
+function updateAISettingsButtons(message = null) {
+    const unsaved = hasUnsavedAISettings();
+
+    if (aiSettingsSaveButton) {
+        aiSettingsSaveButton.disabled = (
+            !bridgeReady ||
+            !aiSettingsLoaded ||
+            !unsaved ||
+            isAISettingsSaving
+        );
+    }
+
+    if (aiSettingsSaveStatus) {
+        aiSettingsSaveStatus.textContent = message || (
+            unsaved
+                ? "UNSAVED CHANGES"
+                : "ALL CHANGES SAVED"
+        );
+    }
 }
 
 /* =========================================
@@ -2402,6 +2744,7 @@ async function initializeBridge() {
 
             updateSystemStatus(`${appInfo.name} CONNECTED`);
             await loadSettings();
+            await loadAISettings();
             updateComposer();
             updateHistoryComposer();
 
@@ -3228,6 +3571,7 @@ if (voiceButton) {
 initializeNavigation();
 initializeSettingsNavigation();
 initializeSettingsInterface();
+initializeAISettingsInterface();
 initializeMemoryInterface();
 initializeConversationInterface();
 

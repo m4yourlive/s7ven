@@ -247,7 +247,7 @@ class WebViewApplication:
                 self._tray_controller.start()
 
             self._started = True
-            webview_api.start(debug=debug)
+            webview_api.start(debug=debug, gui="qt")
         finally:
             self._exit_requested = True
             self._closed = True
@@ -270,31 +270,42 @@ class WebViewApplication:
 
     def _on_webview_before_show(self, *_args: Any) -> None:
         """Inspect the native WebView backend."""
-        print("[S7VEN DEBUG] before_show fired")
-
         if self._window is None:
-            print("[S7VEN DEBUG] Window is None")
             return
 
         native = getattr(self._window, "native", None)
-        print("[S7VEN DEBUG] Native:", type(native))
         self._set_native_window_icon(native)
 
         webview_control = getattr(native, "webview", None)
-        print("[S7VEN DEBUG] WebView:", type(webview_control))
 
-        webview_control.CoreWebView2InitializationCompleted += (
-            self._on_webview2_initialized
+        if webview_control is None:
+            return
+
+        initialization_event = getattr(
+            webview_control,
+            "CoreWebView2InitializationCompleted",
+            None,
         )
 
-        if webview_control is not None:
-            print(
-                "[S7VEN DEBUG] Initialization event:",
-                hasattr(webview_control, "CoreWebView2InitializationCompleted"),
-            )
-            print(
-                "[S7VEN DEBUG] CoreWebView2 already initialized:",
-                native.webview.CoreWebView2 is not None,
+        if initialization_event is None:
+            return
+
+        initialization_event += self._on_webview2_initialized
+
+        core_webview = getattr(
+            webview_control,
+            "CoreWebView2",
+            None,
+        )
+
+        if core_webview is not None:
+            self._on_webview2_initialized(
+                webview_control,
+                type(
+                    "InitializationArgs",
+                    (),
+                    {"IsSuccess": True},
+                )(),
             )
 
     def _on_webview2_initialized(
