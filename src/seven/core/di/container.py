@@ -40,7 +40,12 @@ from seven.core.conversations import (
 from seven.core.conversations.user_data_deletion_service import (
     UserDataDeletionService,
 )
-from seven.core.database import DatabaseConfig, DatabaseSessionManager
+from seven.core.database import (
+    DatabaseConfig,
+    DatabaseManager,
+    DatabaseSessionManager,
+)
+
 from seven.core.database.repositories import (
     ConversationRepository,
     MemoryRepository,
@@ -91,6 +96,7 @@ from seven.core.voice.providers import (
     PiperTTSProvider,
 )
 from seven.core.paths import application_paths
+from seven.core.ai.discovery.ollama_discovery import OllamaModelDiscovery
 
 def create_logger_config(
     config_manager: ConfigurationManager,
@@ -157,9 +163,37 @@ def get_ai_provider_kind(
 
     return "openai_compatible"
 
+def resolve_provider_api_key(
+    config: AIConfig,
+    provider_name: str,
+    credential_store: CredentialStore,
+) -> str:
+    """Resolve an API key from configuration or secure credential storage."""
+
+    if config.api_key is not None:
+        configured_key = config.api_key.get_secret_value().strip()
+        if configured_key:
+            return configured_key
+
+    try:
+        stored_key = credential_store.get_api_key(provider_name)
+    except Exception:
+        raise AIConfigurationError(
+            f"Could not access credentials for '{provider_name}'."
+        ) from None
+
+    if stored_key and stored_key.strip():
+        return stored_key.strip()
+
+    raise AIConfigurationError(
+        f"API key is missing for provider '{provider_name}'."
+    )
+
+
 
 def create_openai_provider(
     config_manager: ConfigurationManager,
+    credential_store: CredentialStore,
 ) -> OpenAIProvider:
     """Create the native OpenAI provider from application configuration."""
     config = config_manager.config.ai
@@ -170,14 +204,14 @@ def create_openai_provider(
             "to be set to 'openai'."
         )
 
-    if config.api_key is None:
-        raise AIConfigurationError(
-            "OpenAI API key is missing. "
-            "Configure SEVEN_AI__API_KEY in .env."
-        )
+    api_key = resolve_provider_api_key(
+        config,
+        "openai",
+        credential_store,
+    )
 
     return OpenAIProvider(
-        api_key=config.api_key.get_secret_value(),
+        api_key=api_key,
         model=config.model,
         base_url=config.api_base_url,
         timeout=config.request_timeout,
@@ -186,6 +220,7 @@ def create_openai_provider(
 
 def create_openai_compatible_provider(
     config_manager: ConfigurationManager,
+    credential_store: CredentialStore,
 ) -> OpenAICompatibleProvider:
     """Create a third-party OpenAI-compatible provider."""
     config = config_manager.config.ai
@@ -196,11 +231,11 @@ def create_openai_compatible_provider(
             "Use the native OpenAI provider for OpenAI configuration."
         )
 
-    if config.api_key is None:
-        raise AIConfigurationError(
-            f"API key is missing for provider '{provider_name}'. "
-            "Configure SEVEN_AI__API_KEY in .env."
-        )
+    api_key = resolve_provider_api_key(
+        config,
+        provider_name,
+        credential_store,
+    )
 
     if not config.api_base_url:
         raise AIConfigurationError(
@@ -210,7 +245,7 @@ def create_openai_compatible_provider(
 
     try:
         return OpenAICompatibleProvider(
-            api_key=config.api_key.get_secret_value(),
+            api_key=api_key,
             provider_name=provider_name,
             base_url=config.api_base_url,
             model=config.model,
@@ -220,6 +255,7 @@ def create_openai_compatible_provider(
         raise AIConfigurationError(
             f"Invalid configuration for provider '{provider_name}': {exc}"
         ) from exc
+
 
 
 def create_local_runtime_factory() -> LocalRuntimeFactory:
@@ -355,9 +391,14 @@ class SevenContainer(containers.DeclarativeContainer):
         config_manager,
     )
 
-    database_session_manager = providers.Singleton(
-        DatabaseSessionManager,
+    database_manager = providers.Singleton(
+        DatabaseManager,
         config=database_config,
+    )
+
+    database_session_manager = providers.Callable(
+        lambda manager: manager.session_manager,
+        database_manager,
     )
 
     # Repositories
@@ -406,11 +447,13 @@ class SevenContainer(containers.DeclarativeContainer):
     openai_provider = providers.Singleton(
         create_openai_provider,
         config_manager,
+        credential_store,
     )
 
     openai_compatible_provider = providers.Singleton(
         create_openai_compatible_provider,
         config_manager,
+        credential_store,
     )
 
     api_ai_provider = providers.Selector(
@@ -661,6 +704,10 @@ class SevenContainer(containers.DeclarativeContainer):
         integration_manager_provider=providers.Delegate(
             integration_service_manager
         ),
+    )
+
+    ollama_model_discovery = providers.Factory(
+        OllamaModelDiscovery,
     )
 
 

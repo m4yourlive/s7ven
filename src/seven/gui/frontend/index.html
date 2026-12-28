@@ -15,12 +15,12 @@
     <title>S7VEN</title>
 
     <link rel="stylesheet" href="assets/css/tokens.css">
-    <link rel="stylesheet" href="assets/css/style.css">
     <link rel="stylesheet" href="assets/css/dashboard.css">
+    <link rel="stylesheet" href="assets/css/style.css">
 </head>
 
 <body>
-    <!-- Ikon SVG (sprite). Dipakai lewat <use href="#icon-...">. -->
+    <!-- SVG icon sprite. Referenced through <use href="#icon-...">. -->
     <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
         <symbol id="icon-home" viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5M5.5 10v9.5h13V10M10 19.5v-5h4v5"/></symbol>
         <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M20 15a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/></symbol>
@@ -35,6 +35,7 @@
         <symbol id="icon-calendar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M8 14h2M14 14h2M8 17.5h2"/></symbol>
         <symbol id="icon-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></symbol>
         <symbol id="icon-trend" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></symbol>
+        <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
         <symbol id="icon-clip" viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7-7l8.6-8.6a3.4 3.4 0 0 1 5 5l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></symbol>
         <symbol id="icon-scan" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 12h6"/></symbol>
         <symbol id="icon-send" viewBox="0 0 24 24"><path d="M21 3 3 10.5l6.5 2.5L12 20z"/></symbol>
@@ -55,7 +56,7 @@
             <div class="brand">
                 <span class="brand-mark" aria-hidden="true">7</span>
                 <span class="brand-name">S7VEN<span>.</span></span>
-                <span class="brand-version">Personal AI Companion</span>
+                <span class="brand-version">Your private AI companion</span>
             </div>
 
             <nav class="navigation" aria-label="Main navigation">
@@ -96,8 +97,7 @@
                     <span class="nav-label">Memory</span>
                 </a>
 
-                <!-- Placeholder visual dari desain baru: belum punya halaman / JS,
-                     jadi sengaja TANPA class .nav-item dan data-nav-target. -->
+                <!-- Visual placeholders only: no page or JavaScript integration exists yet. -->
                 <span class="nav-static" aria-disabled="true" title="Coming soon">
                     <svg class="icon nav-icon" aria-hidden="true"><use href="#icon-grid"/></svg>
                     <span class="nav-label">Skills</span>
@@ -137,7 +137,7 @@
                     <span>SYSTEM INITIALIZING</span>
                 </div>
 
-                <span class="sidebar-version">S7VEN BUILD 001</span>
+                <span class="sidebar-version">S7VEN v0.2.0</span>
 
                 <span class="sidebar-eq" aria-hidden="true">
                     <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
@@ -218,25 +218,25 @@
                         <button type="button" class="quick-action"
                             data-quick-prompt="Summarize what I should focus on today.">
                             <svg class="icon" aria-hidden="true"><use href="#icon-file"/></svg>
-                            <span>Daily Focus</span>
+                            <span class="quick-action-label">Daily Focus</span>
                         </button>
 
                         <button type="button" class="quick-action"
                             data-quick-prompt="Help me organize my tasks and priorities.">
                             <svg class="icon" aria-hidden="true"><use href="#icon-calendar"/></svg>
-                            <span>Organize Tasks</span>
+                            <span class="quick-action-label">Organize Tasks</span>
                         </button>
 
                         <button type="button" class="quick-action"
                             data-quick-prompt="Explain a topic to me step by step.">
                             <svg class="icon" aria-hidden="true"><use href="#icon-brain"/></svg>
-                            <span>Learn Something</span>
+                            <span class="quick-action-label">Learn Something</span>
                         </button>
 
                         <button type="button" class="quick-action"
                             data-quick-prompt="Show my memory.">
                             <svg class="icon" aria-hidden="true"><use href="#icon-brain"/></svg>
-                            <span>Show Memory</span>
+                            <span class="quick-action-label">Show Memory</span>
                         </button>
                     </div>                </details>
                 <div
@@ -316,8 +316,7 @@
                     </button>
                 </form>
 
-                <!-- Panel kanan. Angka di sini masih placeholder statis;
-                     sambungkan lewat atribut data-metric bila Runtime sudah siap. -->
+                <!-- Right-side overview. Values are static fallbacks updated through data-metric when runtime data is available. -->
                 <aside class="insight-panels" aria-label="System overview">
 
                     <details class="panel" open>
@@ -404,7 +403,7 @@
                 </footer>
             </section>
 
-            
+
             <!-- CONVERSATIONS PAGE -->
             <section
                 class="workspace conversations-page page"
@@ -582,7 +581,7 @@
                         </p>
                     </div>
 
-                    <span class="settings-version">SYSTEM / 001</span>
+                    <span class="settings-version">SYSTEM / 0.2.0</span>
                 </div>
 
                 <div class="settings-layout">
@@ -598,7 +597,7 @@
                             href="#ai"
                             class="settings-nav-item"
                             data-settings-target="ai"
-                        >AI CONFIGURATION</a
+                        >AI CONFIGURATION</a>
                         <a
                             href="#appearance"
                             class="settings-nav-item"
@@ -705,28 +704,57 @@
                                         <p>Model identifier for the selected AI mode.</p>
                                     </div>
 
-                                    <input
-                                        type="text"
-                                        id="ai-model-setting"
-                                        name="model"
-                                        placeholder="gpt-4o-mini"
-                                        autocomplete="off"
-                                    >
+                                    <div class="setting-control">
+                                        <input
+                                            type="text"
+                                            id="ai-model-setting"
+                                            name="model"
+                                            placeholder="gpt-4o-mini"
+                                            autocomplete="off"
+                                        >
+
+                                        <button
+                                            type="button"
+                                            id="ai-discover-models"
+                                            class="secondary-button"
+                                            hidden
+                                        >
+                                            DISCOVER MODELS
+                                        </button>
+
+                                        <select
+                                            id="ai-discovered-models"
+                                            aria-label="Discovered local models"
+                                            hidden
+                                        >
+                                            <option value="">Select a discovered model</option>
+                                        </select>
+
+                                        <p
+                                            id="ai-discovery-status"
+                                            class="setting-description"
+                                            role="status"
+                                            aria-live="polite"
+                                            hidden
+                                        ></p>
+                                    </div>
                                 </div>
 
                                 <div class="setting-item">
                                     <div class="setting-info">
-                                        <label for="ai-base-url-setting">API BASE URL</label>
-                                        <p>Optional endpoint for your AI provider.</p>
+                                        <label for="ai-base-url-setting">API BASE URL / LOCAL ENDPOINT</label>
+                                        <p>Cloud API endpoint or local Ollama server address.</p>
                                     </div>
 
-                                    <input
-                                        type="url"
-                                        id="ai-base-url-setting"
-                                        name="api_base_url"
-                                        placeholder="https://api.example.com/v1"
-                                        autocomplete="url"
-                                    >
+                                    <div class="setting-control">
+                                        <input
+                                            type="url"
+                                            id="ai-base-url-setting"
+                                            name="api_base_url"
+                                            placeholder="https://api.example.com/v1"
+                                            autocomplete="url"
+                                        >
+                                    </div>
                                 </div>
 
                                 <div class="setting-item" id="ai-api-key-group">
@@ -740,7 +768,7 @@
                                         id="ai-api-key-setting"
                                         name="api_key"
                                         placeholder="Enter a new API key"
-                                        autocomplete="new-password"
+                                        autocomplete="off"
                                     >
                                 </div>
 
@@ -765,7 +793,7 @@
                                                     hidden
                                                 >
                             <div class="settings-section-heading">
-                                <span class="settings-section-index">02</span>
+                                <span class="settings-section-index">03</span>
                                 <div>
                                     <h2>APPEARANCE</h2>
                                     <p>Personalize your visual experience.</p>
@@ -807,7 +835,7 @@
                             hidden
                         >
                             <div class="settings-section-heading">
-                                <span class="settings-section-index">03</span>
+                                <span class="settings-section-index">04</span>
                                 <div>
                                     <h2>SYSTEM</h2>
                                     <p>Application information and status.</p>
@@ -836,7 +864,7 @@
                                         <span class="setting-label">VERSION</span>
                                         <p>Current application build.</p>
                                     </div>
-                                    <span class="setting-value">BUILD 001</span>
+                                    <span class="setting-value">BUILD 0.2.0</span>
                                 </div>
 
                                 <div class="setting-item">
@@ -867,11 +895,36 @@
                         type="button"
                         class="settings-reset-button"
                         id="settings-reset"
+                        data-settings-action="general"
                     >
-                        RESET TO DEFAULTS
+                        RESET GENERAL SETTINGS
                     </button>
 
-                    <div class="settings-save-group">
+                    <div class="settings-save-group" data-settings-action="ai" hidden>
+                        <button
+                            type="button"
+                            class="settings-reset-button"
+                            id="ai-settings-reset"
+                            disabled
+                        >
+                            RESET AI SETTINGS
+                        </button>
+                        <span
+                            class="settings-save-status"
+                            id="ai-settings-save-status"
+                            aria-live="polite"
+                        >ALL CHANGES SAVED</span>
+
+                        <button
+                            type="button"
+                            class="settings-save-button"
+                            id="ai-settings-save"
+                            disabled
+                        >
+                            SAVE AI CONFIGURATION
+                        </button>
+                    </div>
+                    <div class="settings-save-group" data-settings-action="general">
                         <span
                             class="settings-save-status"
                             id="settings-save-status"
@@ -913,7 +966,7 @@
                         </p>
                     </div>
 
-                    <span class="memory-version">MEMORY / 001</span>
+                    <span class="memory-version">MEMORY / 0.2.0</span>
                 </div>
 
                 <!-- Memory Overview -->
@@ -1132,7 +1185,7 @@
                         </p>
                     </div>
 
-                    <span class="settings-version">S7VEN / 001</span>
+                    <span class="settings-version">S7VEN / 0.2.0</span>
                 </div>
 
                 <div class="settings-content">
@@ -1152,11 +1205,13 @@
                                 <div class="setting-info">
                                     <label>S7VEN</label>
                                     <p>
-                                        S7VEN is a personal AI companion
-                                        designed to help you think, learn,
-                                        organize information, and manage
-                                        everyday tasks.
+                                        S7VEN is a personal AI companion designed to bring intelligence, productivity
+                                         and personalization into one unified desktop experience. It helps users think
+                                         through ideas, explore information, organize their work, and accomplish everyday
+                                         tasks through natural interaction.
                                     </p>
+                                    <p>Built with a focus on local-first operation and user control, S7VEN aims to make
+                                        personal AI more accessible, adaptable, and respectful of individual privacy.</p>
                                 </div>
                             </div>
 
@@ -1164,10 +1219,9 @@
                                 <div class="setting-info">
                                     <label>OUR PURPOSE</label>
                                     <p>
-                                        Build a capable, personal, and
-                                        privacy-conscious AI system that
-                                        gives users greater control over
-                                        their data and digital experience.
+                                        To create a capable and adaptable personal AI system that puts users in control of
+                                        their AI experience. S7VEN is built around the belief that intelligent assistance
+                                        should be personal, transparent, and designed to work on the user's terms.
                                     </p>
                                 </div>
                             </div>
@@ -1205,7 +1259,7 @@
                                 </div>
                                 <a
                                     class="setting-value"
-                                    href="YOUR_DOCUMENTATION_URL"
+                                    href="https://s7ven-nine.vercel.app/index.html#docs"
                                     target="_blank"
                                     rel="noopener noreferrer"
                                 >OPEN DOCUMENTATION ↗</a>
@@ -1258,7 +1312,8 @@
                             <span class="settings-section-index">03</span>
                             <div>
                                 <h2>FUTURE DIRECTION</h2>
-                                <p>The long-term vision for S7VEN.</p>
+                                <p>A long-term roadmap for evolving S7VEN into a more capable,
+                                    adaptive,and extensible private AI companion.</p>
                             </div>
                         </div>
 
@@ -1267,20 +1322,24 @@
                                 <div class="setting-info">
                                     <label>01 / INTELLIGENCE</label>
                                     <p>
-                                        Improve reasoning, multi-model
-                                        support, and autonomous assistance.
+                                        Advance S7VEN's intelligence through improved reasoning,
+                                        flexible model selection, and multi-model support.
+                                        
+                                        Expand its ability to understand complex requests, use tools effectively,
+                                        and assist with multi-step tasks while keeping users in control.
                                     </p>
                                 </div>
-                                <span class="setting-value">PLANNED</span>
+                                <span class="setting-value">IN DEVELOPMENT</span>
                             </div>
 
                             <div class="setting-item">
                                 <div class="setting-info">
                                     <label>02 / PERSONAL MEMORY</label>
                                     <p>
-                                        Develop more capable memory,
-                                        contextual understanding, and
-                                        personalization.
+                                        Build a more capable memory system that retains useful context, understands
+                                        relationships between conversations, and adapts to individual preferences over
+                                        time. Make interactions more consistent, relevant, and personalized without compromising
+                                        user privacy.
                                     </p>
                                 </div>
                                 <span class="setting-value">IN DEVELOPMENT</span>
@@ -1290,9 +1349,9 @@
                                 <div class="setting-info">
                                     <label>03 / INTEGRATIONS</label>
                                     <p>
-                                        Expand tools, workflows,
-                                        automation, and external
-                                        application integrations.
+                                        Connect S7VEN with external applications, services, and development tools. Introduce
+                                        extensible integrations, practical workflows, and automation capabilities that allow S7VEN
+                                        to assist with tasks beyond conversations.
                                     </p>
                                 </div>
                                 <span class="setting-value">PLANNED</span>
@@ -1302,9 +1361,9 @@
                                 <div class="setting-info">
                                     <label>04 / VOICE & DEVICES</label>
                                     <p>
-                                        Improve voice interaction and
-                                        explore dedicated hardware
-                                        and device connectivity.
+                                        Create more natural voice interactions with improved speech recognition,
+                                        response generation, and real-time communication. Explore broader device
+                                        connectivity and hands-free interaction while maintaining a seamless desktop experience.
                                     </p>
                                 </div>
                                 <span class="setting-value">LONG-TERM</span>
@@ -1314,8 +1373,9 @@
                                 <div class="setting-info">
                                     <label>05 / ECOSYSTEM</label>
                                     <p>
-                                        Build a more extensible
-                                        personal AI ecosystem.
+                                        Establish an extensible ecosystem around S7VEN through modular capabilities, custom extensions,
+                                        and community-driven development. Create a foundation that allows users and developers to expand
+                                        what their personal AI companion can do.
                                     </p>
                                 </div>
                                 <span class="setting-value">LONG-TERM</span>
@@ -1407,7 +1467,7 @@
 
     <script src="assets/js/app.js"></script>
 
-    <!-- Tambahan visual saja: sapaan sesuai jam + Quick Actions mengisi kolom pesan. -->
+    <!-- Greeting and Quick Actions enhancements. -->
     <script>
         (function () {
             var hour = new Date().getHours();

@@ -189,3 +189,142 @@ def test_get_ai_settings_never_exposes_api_key():
 
     assert "api_key" not in result
     assert "api_key_value" not in result
+
+def test_discover_local_models_without_config_manager() -> None:
+    bridge = FrontendBridge()
+
+    result = bridge.discover_local_models()
+
+    assert result == {
+        "success": False,
+        "error": "Configuration manager is unavailable.",
+    }
+
+
+def test_discover_local_models_without_discovery_service() -> None:
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(
+        local_runtime="ollama",
+        local_base_url="http://localhost:11434",
+    )
+
+    bridge = FrontendBridge(
+        config_manager_provider=lambda: SimpleNamespace(
+            config=SimpleNamespace(ai=config),
+        ),
+    )
+
+    result = bridge.discover_local_models()
+
+    assert result == {
+        "success": False,
+        "error": "Model discovery service is unavailable.",
+    }
+
+
+def test_discover_local_models_rejects_unsupported_runtime() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    discovery_provider = Mock()
+
+    bridge = FrontendBridge(
+        config_manager_provider=lambda: SimpleNamespace(
+            config=SimpleNamespace(
+                ai=SimpleNamespace(
+                    local_runtime="unsupported",
+                    local_base_url="http://localhost:11434",
+                ),
+            ),
+        ),
+        ollama_model_discovery_provider=discovery_provider,
+    )
+
+    result = bridge.discover_local_models()
+
+    assert result["success"] is False
+    assert result["error"] == "Unsupported local runtime."
+    discovery_provider.assert_not_called()
+
+def test_discover_local_models_success() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    config = SimpleNamespace(
+        local_runtime="ollama",
+        local_base_url="http://localhost:11434",
+    )
+
+    discovery_result = SimpleNamespace(
+        status="available",
+        provider="ollama",
+        source="local",
+        models=(
+            SimpleNamespace(
+                id="llama3.2",
+                name="llama3.2",
+                provider="ollama",
+                source="local",
+            ),
+        ),
+        error=None,
+    )
+
+    discovery = Mock()
+    discovery.discover = AsyncMock(return_value=discovery_result)
+
+    discovery_provider = Mock(return_value=discovery)
+
+    bridge = FrontendBridge(
+        config_manager_provider=lambda: SimpleNamespace(
+            config=SimpleNamespace(ai=config),
+        ),
+        ollama_model_discovery_provider=discovery_provider,
+    )
+
+    result = bridge.discover_local_models()
+
+    discovery_provider.assert_called_once_with(
+        base_url="http://localhost:11434",
+        timeout=10.0,
+    )
+    discovery.discover.assert_awaited_once()
+
+    assert result["success"] is True
+    assert result["status"] == "available"
+    assert result["models"][0]["id"] == "llama3.2"
+
+def test_discover_local_models_when_ollama_unavailable() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    config = SimpleNamespace(
+        local_runtime="ollama",
+        local_base_url="http://localhost:11434",
+    )
+
+    discovery_result = SimpleNamespace(
+        status="unavailable",
+        provider="ollama",
+        source="local",
+        models=(),
+        error="Could not connect to Ollama. Make sure it is running.",
+    )
+
+    discovery = Mock()
+    discovery.discover = AsyncMock(return_value=discovery_result)
+
+    bridge = FrontendBridge(
+        config_manager_provider=lambda: SimpleNamespace(
+            config=SimpleNamespace(ai=config),
+        ),
+        ollama_model_discovery_provider=lambda **kwargs: discovery,
+    )
+
+    result = bridge.discover_local_models()
+
+    assert result["success"] is False
+    assert result["status"] == "unavailable"
+    assert result["models"] == []
+    assert "Could not connect to Ollama" in result["error"]

@@ -360,6 +360,36 @@ async def test_switch_does_not_close_previous_provider() -> None:
     openai_provider.close_mock.assert_not_awaited()
     local_provider.close_mock.assert_not_awaited()
 
+@pytest.mark.asyncio
+async def test_failed_switch_restores_previous_provider_and_registry() -> None:
+    openai_provider = DummyProvider("openai")
+    local_provider = DummyProvider("local")
+
+    registry = ProviderRegistry()
+    registry.register(local_provider)
+
+    engine = AIEngine(
+        openai_provider,
+        provider_registry=registry,
+    )
+
+    await engine.switch_provider("local")
+
+    def fail_switch() -> None:
+        raise RuntimeError("Configuration commit failed.")
+
+    with pytest.raises(
+        RuntimeError,
+        match="Configuration commit failed",
+    ):
+        await engine.switch_provider_instance(
+            local_provider,
+            on_switch=fail_switch,
+        )
+
+    assert engine.provider is local_provider
+    assert registry.get("local") is local_provider
+    assert registry.get("openai") is openai_provider
 
 @pytest.mark.asyncio
 async def test_close_closes_all_activated_providers(
@@ -527,3 +557,35 @@ async def test_close_attempts_remaining_providers_after_failure() -> None:
     openai_provider.close_mock.assert_awaited_once()
     local_provider.close_mock.assert_awaited_once()
     assert engine.is_closed is True
+
+@pytest.mark.asyncio
+async def test_failed_switch_restores_replaced_registry_provider() -> None:
+    openai_provider = DummyProvider("openai")
+    old_local_provider = DummyProvider("local")
+    new_local_provider = DummyProvider("local")
+
+    registry = ProviderRegistry()
+    registry.register(old_local_provider)
+
+    engine = AIEngine(
+        openai_provider,
+        provider_registry=registry,
+    )
+
+    await engine.switch_provider("local")
+
+    def fail_switch() -> None:
+        raise RuntimeError("Configuration commit failed.")
+
+    with pytest.raises(
+        RuntimeError,
+        match="Configuration commit failed",
+    ):
+        await engine.switch_provider_instance(
+            new_local_provider,
+            on_switch=fail_switch,
+        )
+
+    assert engine.provider is old_local_provider
+    assert registry.get("local") is old_local_provider
+    assert registry.get("openai") is openai_provider

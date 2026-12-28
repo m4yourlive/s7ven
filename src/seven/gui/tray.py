@@ -5,9 +5,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from threading import Event
 from typing import Any
-
-from seven.gui.tray_menu import create_tray_menu
 
 
 class TrayController:
@@ -35,10 +34,11 @@ class TrayController:
         self._title = title
         self._icon_factory = icon_factory or self._create_icon
         self._icon: Any | None = None
+        self._ready = Event()
 
     @property
     def is_running(self) -> bool:
-        """Return whether the tray icon is running."""
+        """Return whether the tray icon has started."""
         return self._icon is not None
 
     def _create_icon(self) -> Any:
@@ -62,6 +62,8 @@ class TrayController:
         with Image.open(icon_path) as source:
             image = source.convert("RGBA").copy()
 
+        from seven.gui.tray_menu import create_tray_menu
+
         menu = create_tray_menu(
             pystray,
             on_show=self._on_show,
@@ -76,19 +78,38 @@ class TrayController:
         )
 
     def start(self) -> None:
-        """Start the system tray icon."""
+        """Start the tray and wait until its setup has completed."""
         if self._icon is not None:
             raise RuntimeError("System tray is already running.")
 
         icon = self._icon_factory()
-        icon.run_detached()
+        self._ready.clear()
         self._icon = icon
+
+        try:
+            def setup(tray_icon: Any) -> None:
+                try:
+                    tray_icon.visible = True
+                finally:
+                    self._ready.set()
+
+            icon.run_detached(setup=setup)
+
+            if not self._ready.wait(timeout=10):
+                raise TimeoutError(
+                    "System tray did not become ready within 10 seconds."
+                )
+
+        except Exception:
+            self._icon = None
+            raise
 
     def stop(self) -> None:
         """Stop the system tray icon."""
-        if self._icon is None:
+        icon = self._icon
+
+        if icon is None:
             return
 
-        icon = self._icon
         self._icon = None
         icon.stop()

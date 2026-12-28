@@ -24,6 +24,7 @@ from seven.core.conversations.user_profile_contracts import (
 from seven.core.database.repositories.user_profile_repository import (
     UserProfileRepository,
 )
+from seven.core.ai.context_manager import ConversationContextManager
 
 
 
@@ -359,3 +360,240 @@ async def test_end_to_end_keeps_ai_available_without_saved_profile(
     [call(), call()]
     )
     assert components["session"].commit.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_end_to_end_preserves_user_message_when_generation_fails(
+    end_to_end_components,
+) -> None:
+    components = end_to_end_components
+    pipeline = components["pipeline"]
+    message_service = components["message_service"]
+
+    pipeline._engine.generate = AsyncMock(
+        side_effect=RuntimeError("Provider unavailable.")
+    )
+
+    result = await components["bridge"]._send_message_async(
+        message="Explain S7VEN architecture.",
+        conversation_id="conversation-1",
+    )
+
+    assert result["success"] is False
+    assert result["user_message_saved"] is True
+    assert result["conversation_id"] == "conversation-1"
+
+    message_service.create.assert_awaited_once_with(
+        conversation_id="conversation-1",
+        role="user",
+        content="Explain S7VEN architecture.",
+    )
+
+    assert components["session"].rollback.await_count == 1
+    assert components["session"].commit.await_count == 2
+    assert pipeline.context.message_count == 0
+
+
+@pytest.mark.asyncio
+async def test_end_to_end_restores_persisted_conversation_history(
+    end_to_end_components,
+) -> None:
+    components = end_to_end_components
+    message_service = components["message_service"]
+    pipeline = components["pipeline"]
+    context_manager = ConversationContextManager()
+    pipeline._context_manager = context_manager
+    provider = components["provider"]
+
+    message_service.get_messages.return_value = [
+        SimpleNamespace(
+            role="user",
+            content="What is S7VEN?",
+        ),
+        SimpleNamespace(
+            role="assistant",
+            content="S7VEN is a private AI companion.",
+        ),
+    ]
+
+    result = await components["bridge"]._send_message_async(
+        message="Explain its architecture.",
+        conversation_id="conversation-1",
+    )
+
+    assert result["success"] is True
+
+    message_service.get_messages.assert_awaited_once_with(
+        "conversation-1"
+    )
+
+    request = provider.generate.call_args.args[0]
+
+    conversation_messages = [
+        message
+        for message in request.messages
+        if message.role in (MessageRole.USER, MessageRole.ASSISTANT)
+    ]
+
+    assert [
+        (message.role, message.content)
+        for message in conversation_messages
+    ] == [
+        (MessageRole.USER, "What is S7VEN?"),
+        (
+            MessageRole.ASSISTANT,
+            "S7VEN is a private AI companion.",
+        ),
+        (MessageRole.USER, "Explain its architecture."),
+    ]
+
+    restored_context = context_manager.get_context("conversation-1")
+
+    assert restored_context.message_count == 4
+
+
+@pytest.mark.asyncio
+async def test_end_to_end_keeps_conversation_histories_isolated(
+    end_to_end_components,
+) -> None:
+    components = end_to_end_components
+    pipeline = components["pipeline"]
+    provider = components["provider"]
+
+    context_manager = ConversationContextManager()
+    pipeline._context_manager = context_manager
+
+    first_result = await components["bridge"]._send_message_async(
+        message="Message for conversation A.",
+        conversation_id="conversation-a",
+    )
+
+    second_result = await components["bridge"]._send_message_async(
+        message="Message for conversation B.",
+        conversation_id="conversation-b",
+    )
+
+    assert first_result["success"] is True
+    assert second_result["success"] is True
+
+    context_a = context_manager.get_context("conversation-a")
+    context_b = context_manager.get_context("conversation-b")
+
+    assert context_a.message_count == 2
+    assert context_b.message_count == 2
+
+    assert [
+        message.content for message in context_a.history
+    ] == [
+        "Message for conversation A.",
+        "S7VEN is a personal AI assistant built with Python.",
+    ]
+
+    assert [
+        message.content for message in context_b.history
+    ] == [
+        "Message for conversation B.",
+        "S7VEN is a personal AI assistant built with Python.",
+    ]
+
+    first_request = provider.generate.call_args_list[0].args[0]
+    second_request = provider.generate.call_args_list[1].args[0]
+
+    assert first_request.messages[-1].content == (
+        "Message for conversation A."
+    )
+    assert second_request.messages[-1].content == (
+        "Message for conversation B."
+    )
+
+
+@pytest.mark.asyncio
+async def test_end_to_end_persists_voice_conversation(
+    end_to_end_components,
+    monkeypatch,
+):
+    """Persist voice transcription and AI response in the shared pipeline."""
+    components = end_to_end_components
+
+    bridge = components["bridge"]
+    pipeline = components["pipeline"]
+    message_service = components["message_service"]
+
+    pipeline._context_manager = ConversationContextManager()
+
+    assistant = SimpleNamespace(
+        transcribe_audio=AsyncMock(
+            return_value=SimpleNamespace(
+                text="How is the S7VEN project progressing?"
+            )
+        ),
+        synthesize_response=AsyncMock(),
+    )
+
+    bridge._voice_assistant_provider = lambda: assistant
+
+    monkeypatch.setattr(
+        bridge,
+        "_get_voice_config",
+        lambda: SimpleNamespace(
+            enabled=True,
+            input_enabled=True,
+            output_enabled=False,
+        ),
+    )
+
+    monkeypatch.setattr(
+        bridge._audio_decoder,
+        "decode",
+        lambda **kwargs: SimpleNamespace(),
+    )
+
+    monkeypatch.setattr(
+        bridge._audio_validator,
+        "validate",
+        lambda audio: None,
+    )
+
+    result = await bridge._process_audio_async(
+        payload="test-audio-payload",
+        audio_format="webm",
+        sample_rate=24000,
+        conversation_id="conversation-1",
+    )
+
+    assert result["success"] is True
+    assert result["conversation_id"] == "conversation-1"
+    assert result["transcription"] == (
+        "How is the S7VEN project progressing?"
+    )
+    assert result["response"] == (
+        "S7VEN is a personal AI assistant built with Python."
+    )
+
+    assistant.transcribe_audio.assert_awaited_once()
+
+    assert message_service.create.await_count == 2
+    assert message_service.create.await_args_list == [
+        call(
+            conversation_id="conversation-1",
+            role=MessageRole.USER.value,
+            content="How is the S7VEN project progressing?",
+        ),
+        call(
+            conversation_id="conversation-1",
+            role=MessageRole.ASSISTANT.value,
+            content="S7VEN is a personal AI assistant built with Python.",
+        ),
+    ]
+
+    context = pipeline.context_manager.get_context("conversation-1")
+
+    assert context.message_count == 2
+    assert context.history[0].content == (
+        "How is the S7VEN project progressing?"
+    )
+    assert context.history[1].content == (
+        "S7VEN is a personal AI assistant built with Python."
+    )
+
+    assistant.synthesize_response.assert_not_awaited()

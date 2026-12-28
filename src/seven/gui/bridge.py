@@ -44,6 +44,10 @@ from seven.gui.windows_startup import (
     is_startup_enabled,
 )
 
+from seven.core.ai.discovery.ollama_discovery import OllamaModelDiscovery
+
+from seven.core.ai.models import AIMessage, GenerationResponse, MessageRole
+
 logger = logging.getLogger(__name__)
 
 
@@ -57,6 +61,7 @@ class FrontendBridge:
         voice_config_provider: Callable[[], Any] | None = None,
         ai_pipeline_provider: Callable[[], Any] | None = None,
         ai_configuration_coordinator_provider: Callable | None = None,
+        ollama_model_discovery_provider: Callable[..., OllamaModelDiscovery] | None = None,
         database_session_manager_provider: (
             Callable[[], DatabaseSessionManager] | None
         ) = None,
@@ -90,6 +95,7 @@ class FrontendBridge:
         self._ai_configuration_coordinator_provider = (
             ai_configuration_coordinator_provider
         )
+        self._ollama_model_discovery_provider = ollama_model_discovery_provider
 
     # ------------------------------------------------------------------
     # Async execution
@@ -244,6 +250,60 @@ class FrontendBridge:
             return {
                 "success": False,
                 "error": "Failed to save AI settings.",
+            }
+
+    def discover_local_models(self) -> dict[str, Any]:
+        """Discover locally installed AI models."""
+        if self._config_manager_provider is None:
+            return {
+                "success": False,
+                "error": "Configuration manager is unavailable.",
+            }
+
+        if self._ollama_model_discovery_provider is None:
+            return {
+                "success": False,
+                "error": "Model discovery service is unavailable.",
+            }
+
+        try:
+            config = self._config_manager_provider().config.ai
+
+            if config.local_runtime != "ollama":
+                return {
+                    "success": False,
+                    "error": "Unsupported local runtime.",
+                }
+
+            discovery = self._ollama_model_discovery_provider(
+                base_url=config.local_base_url,
+                timeout=10.0,
+            )
+
+            result = self._run_async(discovery.discover())
+
+            return {
+                "success": result.status == "available",
+                "status": result.status,
+                "provider": result.provider,
+                "source": result.source,
+                "models": [
+                    {
+                        "id": model.id,
+                        "name": model.name,
+                        "provider": model.provider,
+                        "source": model.source,
+                    }
+                    for model in result.models
+                ],
+                "error": result.error,
+            }
+
+        except Exception:
+            logger.exception("Failed to discover local AI models.")
+            return {
+                "success": False,
+                "error": "Failed to discover local AI models.",
             }
 
     # ------------------------------------------------------------------
@@ -879,7 +939,7 @@ class FrontendBridge:
         self,
         conversation_id: str,
     ) -> dict[str, Any]:
-        """Delete a conversation and commit the change."""
+        """Delete a conversation and clear its in-memory context."""
         session_manager = self._get_database_session_manager()
         await self._initialize_database(session_manager)
 
@@ -895,11 +955,19 @@ class FrontendBridge:
 
             await session.commit()
 
-            return {
-                "success": True,
-                "conversation_id": conversation_id,
-            }
+        # Clear the in-memory context only after successful deletion.
+        if self._ai_pipeline_provider is not None:
+            pipeline = self._ai_pipeline_provider()
+            context_manager = getattr(pipeline, "context_manager", None)
 
+            if context_manager is not None:
+                context_manager.remove_context(conversation_id)
+
+        return {
+            "success": True,
+            "conversation_id": conversation_id,
+        }
+    
     # ------------------------------------------------------------------
     # AI conversation
     # ------------------------------------------------------------------
@@ -1008,6 +1076,40 @@ class FrontendBridge:
                 logger.exception(
                     "Automatic user profile extraction failed."
                 )
+
+            # Restore persisted conversation history after application restart.
+            context_manager = getattr(pipeline, "context_manager", None)
+
+            if context_manager is not None:
+                context = context_manager.get_context(conversation_id)
+
+                if context.message_count == 0:
+                    persisted_messages = await message_service.get_messages(
+                        conversation_id
+                    )
+
+                    restored_history = []
+
+                    for persisted_message in persisted_messages:
+                        try:
+                            role = MessageRole(persisted_message.role)
+                        except ValueError:
+                            continue
+
+                        if role not in (
+                            MessageRole.USER,
+                            MessageRole.ASSISTANT,
+                        ):
+                            continue
+
+                        restored_history.append(
+                            AIMessage(
+                                role=role,
+                                content=persisted_message.content,
+                            )
+                        )
+
+                    context.restore_history(restored_history)
 
             try:
                 response = await pipeline.generate(
@@ -1285,8 +1387,9 @@ class FrontendBridge:
                 "error": "Failed to delete user data.",
             }
 
+
     async def _delete_all_user_data_async(self) -> dict[str, Any]:
-        """Delete all user data within one database transaction."""
+        """Delete all user data and clear in-memory conversation contexts."""
         session_manager = self._get_database_session_manager()
         await self._initialize_database(session_manager)
 
@@ -1299,14 +1402,28 @@ class FrontendBridge:
                 deleted_counts = await service.delete_all()
                 await session.commit()
 
-                return {
-                    "success": True,
-                    "deleted": deleted_counts,
-                }
-
             except Exception:
                 await session.rollback()
                 raise
+
+        # Clear in-memory contexts only after successful database deletion.
+        try:
+            if self._ai_pipeline_provider is not None:
+                pipeline = self._ai_pipeline_provider()
+                context_manager = getattr(pipeline, "context_manager", None)
+
+                if context_manager is not None:
+                    context_manager.clear_all()
+        except Exception:
+            logger.exception(
+                "User data was deleted, but conversation contexts "
+                "could not be cleared."
+            )
+
+        return {
+            "success": True,
+            "deleted": deleted_counts,
+        }
 
     # ------------------------------------------------------------------
     # Voice configuration
@@ -1434,7 +1551,7 @@ class FrontendBridge:
         sample_rate: int = 24000,
         conversation_id: str | None = None,
     ) -> dict[str, Any]:
-        """Process audio input and return an AI response with speech."""
+        """Process audio through the shared conversation pipeline."""
         if self._voice_assistant_provider is None:
             return {
                 "success": False,
@@ -1469,11 +1586,36 @@ class FrontendBridge:
 
             assistant = self._voice_assistant_provider()
 
-            transcription, response = (
-                await assistant.process_with_transcription(
-                    audio,
-                    conversation_id=conversation_id,
-                )
+            transcription = await assistant.transcribe_audio(audio)
+
+            conversation_result = await self._send_message_async(
+                message=transcription.text,
+                conversation_id=conversation_id,
+            )
+
+            if not conversation_result.get("success"):
+                return {
+                    "success": False,
+                    "error": conversation_result.get(
+                        "error",
+                        "AI generation failed.",
+                    ),
+                    "transcription": transcription.text,
+                    "conversation_id": conversation_result.get(
+                        "conversation_id"
+                    ),
+                    "user_message_saved": conversation_result.get(
+                        "user_message_saved",
+                        False,
+                    ),
+                }
+
+            response = GenerationResponse(
+                content=conversation_result["reply"],
+                model=conversation_result["model"],
+                provider=conversation_result["provider"],
+                finish_reason=conversation_result.get("finish_reason"),
+                usage=conversation_result.get("usage"),
             )
 
             speech_audio = None
@@ -1497,6 +1639,7 @@ class FrontendBridge:
                 "success": True,
                 "transcription": transcription.text,
                 "response": response.content,
+                "conversation_id": conversation_result["conversation_id"],
                 "audio": (
                     base64.b64encode(speech_audio).decode("ascii")
                     if speech_audio is not None
@@ -1517,6 +1660,7 @@ class FrontendBridge:
                 "error": str(exc),
             }
         except Exception as exc:
+            logger.exception("Voice interaction failed.")
             return {
                 "success": False,
                 "error": str(exc),

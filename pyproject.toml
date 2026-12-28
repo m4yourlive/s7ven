@@ -31,6 +31,8 @@ dependencies = [
     "piper-tts>=1.9.2",
     "av>=18.1.1,<19",
     "keyring>=25.0",
+    "pyside6>=6.12.1",
+    "qtpy>=2.4.3",
 ]
 
 [project.scripts]
