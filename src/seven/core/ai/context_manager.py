@@ -103,6 +103,29 @@ class ConversationContext:
         """Clear conversation history while preserving the system prompt."""
         self._history.clear()
 
+    def restore_history(self, messages: list[AIMessage]) -> None:
+        """Replace the current history with previously persisted messages."""
+        if not isinstance(messages, list):
+            raise TypeError("messages must be a list.")
+
+        validated: list[AIMessage] = []
+
+        for message in messages:
+            if not isinstance(message, AIMessage):
+                raise TypeError(
+                    "Every restored message must be an AIMessage instance."
+                )
+
+            if message.role == MessageRole.SYSTEM:
+                raise ValueError(
+                    "System messages must be managed through system_prompt."
+                )
+
+            validated.append(message)
+
+        self._history.clear()
+        self._history.extend(validated)
+
 
 class ConversationContextManager:
     """Manage isolated contexts for multiple conversations."""

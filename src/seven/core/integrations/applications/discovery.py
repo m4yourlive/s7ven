@@ -1,6 +1,7 @@
 
-from pathlib import Path
 from collections.abc import Iterable
+import os
+from pathlib import Path
 
 from seven.core.integrations.applications.models import Application
 
@@ -34,8 +35,6 @@ class DirectoryApplicationDiscovery:
 
     @staticmethod
     def _default_extensions() -> tuple[str, ...]:
-        import os
-
         if os.name == "nt":
             return (".exe", ".bat", ".cmd")
 
@@ -45,8 +44,7 @@ class DirectoryApplicationDiscovery:
         return ()
 
     def discover(self) -> tuple[Application, ...]:
-        """Return executable files found in configured directories."""
-
+        """Return application files found in configured directories."""
         discovered: dict[str, Application] = {}
 
         for directory in self._directories:
@@ -67,9 +65,6 @@ class DirectoryApplicationDiscovery:
                         continue
 
                     if not self._matches_extension(entry):
-                        continue
-
-                    if not self._is_executable(entry):
                         continue
 
                     resolved = entry.resolve()
@@ -95,11 +90,3 @@ class DirectoryApplicationDiscovery:
             return True
 
         return path.suffix.lower() in self._extensions
-
-    def _is_executable(self, path: Path) -> bool:
-        import os
-
-        if os.name == "nt":
-            return path.suffix.lower() in self._extensions
-
-        return os.access(path, os.X_OK)

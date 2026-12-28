@@ -36,6 +36,26 @@ class VoiceAssistant:
         """Interrupt the current voice operation."""
         self._turn_manager.interrupt()
 
+    
+    async def transcribe_audio(
+        self,
+        audio: AudioInput,
+    ) -> TranscriptionResult:
+        """Transcribe audio without generating an AI response."""
+        if not isinstance(audio, AudioInput):
+            raise AudioInputError("Invalid audio input.")
+
+        self._turn_manager.reset()
+        self._turn_manager.start_processing()
+
+        try:
+            return await self._turn_manager.run_interruptible(
+                self._voice_pipeline.transcribe(audio)
+            )
+        finally:
+            if not self._turn_manager.is_interrupted:
+                self._turn_manager.reset()
+
     async def process(
         self,
         audio: AudioInput,
