@@ -595,6 +595,11 @@
                         >GENERAL</a>
 
                         <a
+                            href="#ai"
+                            class="settings-nav-item"
+                            data-settings-target="ai"
+                        >AI CONFIGURATION</a
+                        <a
                             href="#appearance"
                             class="settings-nav-item"
                             data-settings-target="appearance"
@@ -654,13 +659,111 @@
                             </div>
                         </section>
 
-                        <!-- APPEARANCE -->
+                        <!-- AI CONFIGURATION -->
                         <section
                             class="settings-section"
-                            id="appearance-settings"
-                            data-settings-section="appearance"
+                            id="ai-settings"
+                            data-settings-section="ai"
                             hidden
                         >
+                            <div class="settings-section-heading">
+                                <span class="settings-section-index">02</span>
+                                <div>
+                                    <h2>AI CONFIGURATION</h2>
+                                    <p>Configure your cloud and local AI models.</p>
+                                </div>
+                            </div>
+
+                            <div class="settings-group">
+                                <div class="setting-item">
+                                    <div class="setting-info">
+                                        <label for="ai-mode-setting">AI MODE</label>
+                                        <p>Select your preferred AI environment.</p>
+                                    </div>
+
+                                    <select id="ai-mode-setting" name="mode">
+                                        <option value="api">Cloud AI</option>
+                                        <option value="local">Local AI</option>
+                                    </select>
+                                </div>
+
+                                <div class="setting-item" id="ai-provider-group">
+                                    <div class="setting-info">
+                                        <label for="ai-provider-setting">CLOUD PROVIDER</label>
+                                        <p>Select your cloud AI provider.</p>
+                                    </div>
+
+                                    <select id="ai-provider-setting" name="provider">
+                                        <option value="openai">OpenAI</option>
+                                        <option value="openai_compatible">OpenAI Compatible</option>
+                                    </select>
+                                </div>
+
+                                <div class="setting-item">
+                                    <div class="setting-info">
+                                        <label for="ai-model-setting">MODEL</label>
+                                        <p>Model identifier for the selected AI mode.</p>
+                                    </div>
+
+                                    <input
+                                        type="text"
+                                        id="ai-model-setting"
+                                        name="model"
+                                        placeholder="gpt-4o-mini"
+                                        autocomplete="off"
+                                    >
+                                </div>
+
+                                <div class="setting-item">
+                                    <div class="setting-info">
+                                        <label for="ai-base-url-setting">API BASE URL</label>
+                                        <p>Optional endpoint for your AI provider.</p>
+                                    </div>
+
+                                    <input
+                                        type="url"
+                                        id="ai-base-url-setting"
+                                        name="api_base_url"
+                                        placeholder="https://api.example.com/v1"
+                                        autocomplete="url"
+                                    >
+                                </div>
+
+                                <div class="setting-item" id="ai-api-key-group">
+                                    <div class="setting-info">
+                                        <label for="ai-api-key-setting">API KEY</label>
+                                        <p>Stored securely in your system credential store.</p>
+                                    </div>
+
+                                    <input
+                                        type="password"
+                                        id="ai-api-key-setting"
+                                        name="api_key"
+                                        placeholder="Enter a new API key"
+                                        autocomplete="new-password"
+                                    >
+                                </div>
+
+                                <div class="setting-item" id="ai-runtime-group">
+                                    <div class="setting-info">
+                                        <label for="ai-runtime-setting">LOCAL RUNTIME</label>
+                                        <p>Runtime used to execute local models.</p>
+                                    </div>
+
+                                    <select id="ai-runtime-setting" name="local_runtime">
+                                        <option value="ollama">Ollama</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </section>
+
+                                                <!-- APPEARANCE -->
+                                                <section
+                                                    class="settings-section"
+                                                    id="appearance-settings"
+                                                    data-settings-section="appearance"
+                                                    hidden
+                                                >
                             <div class="settings-section-heading">
                                 <span class="settings-section-index">02</span>
                                 <div>

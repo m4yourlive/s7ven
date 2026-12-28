@@ -1,5 +1,4 @@
 LICENSE
-README.md
 pyproject.toml
 src/core/logging/__init__.py
 src/core/logging/logger_service.py
@@ -75,6 +74,7 @@ src/seven/core/config/__init__.py
 src/seven/core/config/bootstrap.py
 src/seven/core/config/config_manager.py
 src/seven/core/config/config_schema.py
+src/seven/core/config/credential_store.py
 src/seven/core/config/exceptions.py
 src/seven/core/conversations/__init__.py
 src/seven/core/conversations/context_aware_personalizer.py

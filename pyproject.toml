@@ -30,6 +30,7 @@ dependencies = [
     "faster-whisper>=1.2.1",
     "piper-tts>=1.9.2",
     "av>=18.1.1,<19",
+    "keyring>=25.0",
 ]
 
 [project.scripts]

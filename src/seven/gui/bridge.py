@@ -56,6 +56,7 @@ class FrontendBridge:
         voice_assistant_provider: Callable[[], VoiceAssistant] | None = None,
         voice_config_provider: Callable[[], Any] | None = None,
         ai_pipeline_provider: Callable[[], Any] | None = None,
+        ai_configuration_coordinator_provider: Callable | None = None,
         database_session_manager_provider: (
             Callable[[], DatabaseSessionManager] | None
         ) = None,
@@ -86,6 +87,9 @@ class FrontendBridge:
         self._config_manager_provider = config_manager_provider
         self._audio_decoder = AudioDecoder()
         self._audio_validator = AudioValidator()
+        self._ai_configuration_coordinator_provider = (
+            ai_configuration_coordinator_provider
+        )
 
     # ------------------------------------------------------------------
     # Async execution
@@ -130,6 +134,117 @@ class FrontendBridge:
             "success": True,
             "message": "Python bridge is connected.",
         }
+
+    # ------------------------------------------------------------------
+    # AI configuration
+    # ------------------------------------------------------------------
+
+    def get_ai_settings(self) -> dict[str, Any]:
+        """Retrieve cloud and local AI configuration."""
+        if self._config_manager_provider is None:
+            return {
+                "success": False,
+                "error": "AI configuration is unavailable.",
+            }
+
+        try:
+            config_manager = self._config_manager_provider()
+            config = config_manager.config.ai
+
+            credential_store = None
+
+            if self._ai_configuration_coordinator_provider is not None:
+                coordinator = self._ai_configuration_coordinator_provider()
+                credential_store = coordinator._credential_store
+
+            api_key_configured = bool(
+                config.api_key
+                and config.api_key.get_secret_value().strip()
+            )
+
+            if not api_key_configured and credential_store is not None:
+                api_key_configured = credential_store.has_api_key(
+                    config.provider
+                )
+
+            return {
+                "success": True,
+                "mode": config.mode,
+                "provider": config.provider,
+                "model": config.model,
+                "local_model": config.local_model,
+                "api_base_url": config.api_base_url,
+                "local_base_url": config.local_base_url,
+                "local_runtime": config.local_runtime,
+                "api_key_configured": api_key_configured,
+            }
+
+        except Exception:
+            logger.exception("Failed to retrieve AI settings.")
+            return {
+                "success": False,
+                "error": "Failed to retrieve AI settings.",
+            }
+
+    def save_ai_settings(
+        self,
+        settings: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Save AI settings and switch the active provider."""
+        if not isinstance(settings, Mapping):
+            return {
+                "success": False,
+                "error": "Invalid AI settings payload.",
+            }
+
+        if self._ai_configuration_coordinator_provider is None:
+            return {
+                "success": False,
+                "error": "AI configuration is unavailable.",
+            }
+
+        try:
+            coordinator = self._ai_configuration_coordinator_provider()
+
+            updates = dict(settings)
+            api_key = updates.pop("api_key", None)
+
+            if api_key == "":
+                api_key = None
+
+            result = self._run_async(
+                coordinator.update_settings(
+                    updates,
+                    api_key=api_key,
+                )
+            )
+
+            config = coordinator.config_manager.config.ai
+
+            return {
+                "success": True,
+                "mode": config.mode,
+                "provider": config.provider,
+                "model": (
+                    config.local_model
+                    if config.mode == "local"
+                    else config.model
+                ),
+                "api_key_configured": (
+                    coordinator._credential_store.has_api_key(
+                        config.provider
+                    )
+                    if coordinator._credential_store is not None
+                    else bool(config.api_key)
+                ),
+            }
+
+        except Exception:
+            logger.exception("Failed to save AI settings.")
+            return {
+                "success": False,
+                "error": "Failed to save AI settings.",
+            }
 
     # ------------------------------------------------------------------
     # System metrics
