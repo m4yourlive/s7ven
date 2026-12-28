@@ -96,6 +96,7 @@ from seven.core.voice.providers import (
     PiperTTSProvider,
 )
 from seven.core.paths import application_paths
+from seven.core.ai.discovery.ollama_discovery import OllamaModelDiscovery
 
 def create_logger_config(
     config_manager: ConfigurationManager,
@@ -671,6 +672,10 @@ class SevenContainer(containers.DeclarativeContainer):
         integration_manager_provider=providers.Delegate(
             integration_service_manager
         ),
+    )
+
+    ollama_model_discovery = providers.Factory(
+        OllamaModelDiscovery,
     )
 
 

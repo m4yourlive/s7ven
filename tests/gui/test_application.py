@@ -79,7 +79,10 @@ def test_run_application() -> None:
     assert app.is_started is True
     assert app.window is not None
 
-    webview.start.assert_called_once_with(debug=True)
+    webview.start.assert_called_once_with(
+        debug=True,
+        gui="qt",
+        )
 
 
 def test_run_application_with_default_frontend() -> None:
@@ -94,7 +97,10 @@ def test_run_application_with_default_frontend() -> None:
     kwargs = webview.create_window.call_args.kwargs
 
     assert kwargs["url"].endswith("index.html")
-    webview.start.assert_called_once_with(debug=False)
+    webview.start.assert_called_once_with(
+        debug=False,
+        gui="qt",
+        )
 
 
 def test_run_application_only_once() -> None:
@@ -312,4 +318,7 @@ def test_application_without_runtime_manager() -> None:
 
     app.run()
 
-    webview.start.assert_called_once_with(debug=False)
+    webview.start.assert_called_once_with(
+        debug=False,
+        gui="qt",
+        )

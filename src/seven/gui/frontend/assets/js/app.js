@@ -37,6 +37,9 @@ const settingsNavigationItems = document.querySelectorAll(
 const settingsSections = document.querySelectorAll(
     "[data-settings-section]"
 );
+const settingsActionItems = document.querySelectorAll(
+    "[data-settings-action]"
+);
 
 const topbarTitle = document.querySelector(".topbar-title");
 const topbarOverline = document.querySelector(".topbar-overline");
@@ -100,6 +103,8 @@ let homeConversationId = null;
 
 let activeConversationId = null;
 let activeConversationTitleValue = "New Conversation";
+let isNewConversationDraft = false;
+let pendingConversationTitle = null;
 let conversations = [];
 let conversationLoadRequestId = 0;
 let conversationSearchTimeout = null;
@@ -288,6 +293,10 @@ function setActiveSettingsSection(target) {
         section.hidden = !isActive;
         section.setAttribute("aria-hidden", String(!isActive));
     });
+
+    settingsActionItems.forEach((action) => {
+        action.hidden = action.dataset.settingsAction !== target;
+    });
 }
 
 function initializeSettingsNavigation() {
@@ -331,12 +340,23 @@ const aiModelSetting = document.getElementById("ai-model-setting");
 const aiBaseUrlSetting = document.getElementById("ai-base-url-setting");
 const aiApiKeySetting = document.getElementById("ai-api-key-setting");
 const aiRuntimeSetting = document.getElementById("ai-runtime-setting");
-
+const aiDiscoverModelsButton = document.getElementById(
+    "ai-discover-models"
+);
+const aiDiscoveredModels = document.getElementById(
+    "ai-discovered-models"
+);
+const aiDiscoveryStatus = document.getElementById(
+    "ai-discovery-status"
+);
 const aiProviderGroup = document.getElementById("ai-provider-group");
 const aiApiKeyGroup = document.getElementById("ai-api-key-group");
 const aiRuntimeGroup = document.getElementById("ai-runtime-group");
 const aiSettingsSaveButton = document.getElementById(
     "ai-settings-save"
+);
+const aiSettingsResetButton = document.getElementById(
+    "ai-settings-reset"
 );
 
 const aiSettingsSaveStatus = document.getElementById(
@@ -474,9 +494,8 @@ async function saveSettings() {
     updateSettingsStatus("Saving Changes...");
 
     try {
-        const result = await api.save_settings(
-            getSettingsValues()
-        );
+        const valuesToSave = getSettingsValues();
+        const result = await api.save_settings(valuesToSave);
 
         if (!result?.success) {
             throw new Error(
@@ -484,10 +503,17 @@ async function saveSettings() {
             );
         }
 
-        savedSettings = getSettingsValues();
+        // Re-read persisted values. The save response is not guaranteed to
+        // contain the complete settings payload.
+        const persisted = await api.get_settings();
 
-        setSettingsValues(result);
+        if (!persisted?.success) {
+            throw new Error(
+                persisted?.error || "Settings were saved but could not be verified."
+            );
+        }
 
+        setSettingsValues(persisted);
         savedSettings = getSettingsValues();
 
         updateSettingsButtons();
@@ -507,10 +533,12 @@ async function saveSettings() {
 }
 
 function initializeSettingsInterface() {
-    startupSetting?.addEventListener(
-        "change",
-        updateSettingsButtons
-    );
+    document.querySelectorAll(
+        '#general-settings input, #general-settings select'
+    ).forEach((control) => {
+        control.addEventListener("input", updateSettingsButtons);
+        control.addEventListener("change", updateSettingsButtons);
+    });
 
     settingsSaveButton?.addEventListener(
         "click",
@@ -584,6 +612,20 @@ function updateAISettingsVisibility() {
 
     if (aiRuntimeGroup) {
         aiRuntimeGroup.hidden = !isLocal;
+    }
+
+    if (aiDiscoverModelsButton) {
+        aiDiscoverModelsButton.hidden = !isLocal;
+    }
+
+    if (aiDiscoveredModels && !isLocal) {
+        aiDiscoveredModels.hidden = true;
+        aiDiscoveredModels.replaceChildren();
+    }
+
+    if (!isLocal && aiDiscoveryStatus) {
+        aiDiscoveryStatus.hidden = true;
+        aiDiscoveryStatus.textContent = "";
     }
 
     if (aiModelSetting) {
@@ -783,6 +825,75 @@ function resetAISettings() {
     }
 }
 
+async function discoverLocalModels() {
+    const api = getBridgeAPI();
+
+    if (
+        !bridgeReady ||
+        !api ||
+        typeof api.discover_local_models !== "function" ||
+        !aiDiscoverModelsButton ||
+        !aiDiscoveryStatus ||
+        !aiDiscoveredModels
+    ) {
+        if (aiDiscoveryStatus) {
+            aiDiscoveryStatus.hidden = false;
+            aiDiscoveryStatus.textContent = "Model discovery is unavailable.";
+        }
+        return;
+    }
+
+    aiDiscoverModelsButton.disabled = true;
+    aiDiscoveryStatus.hidden = false;
+    aiDiscoveryStatus.textContent = "Discovering local models...";
+
+    try {
+        const result = await api.discover_local_models();
+
+        aiDiscoveredModels.replaceChildren();
+        aiDiscoveredModels.hidden = true;
+
+        if (!result?.success) {
+            aiDiscoveryStatus.textContent =
+                result?.error || "Model discovery failed.";
+            return;
+        }
+
+        if (!result.models?.length) {
+            aiDiscoveryStatus.textContent = "No local models found.";
+            return;
+        }
+
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "Select a discovered model";
+        aiDiscoveredModels.appendChild(placeholder);
+
+        result.models.forEach((model) => {
+            const option = document.createElement("option");
+            option.value = model.id;
+            option.textContent = model.name;
+            aiDiscoveredModels.appendChild(option);
+        });
+
+        aiDiscoveredModels.hidden = false;
+        aiDiscoveryStatus.textContent =
+            `Found ${result.models.length} local model(s).`;
+
+        const currentModel = aiSettingsDraft?.local_model || "";
+
+        aiDiscoveredModels.value = result.models.some(
+            (model) => model.id === currentModel
+        ) ? currentModel : "";
+    } catch (error) {
+        console.error("Local model discovery failed:", error);
+        aiDiscoveryStatus.textContent =
+            "Unable to discover local models.";
+    } finally {
+        aiDiscoverModelsButton.disabled = false;
+    }
+}
+
 function initializeAISettingsInterface() {
     aiModeSetting?.addEventListener("change", () => {
         captureAISettingsDraft(activeAIMode);
@@ -797,6 +908,23 @@ function initializeAISettingsInterface() {
     });
 
     aiRuntimeSetting?.addEventListener("change", () => {
+        captureAISettingsDraft();
+        updateAISettingsButtons();
+    });
+
+    aiDiscoverModelsButton?.addEventListener(
+        "click",
+        discoverLocalModels
+    );
+
+    aiDiscoveredModels?.addEventListener("change", () => {
+        const selectedModel = aiDiscoveredModels.value;
+
+        if (!selectedModel || !aiModelSetting) {
+            return;
+        }
+
+        aiModelSetting.value = selectedModel;
         captureAISettingsDraft();
         updateAISettingsButtons();
     });
@@ -821,6 +949,11 @@ function initializeAISettingsInterface() {
         saveAISettings
     );
 
+    aiSettingsResetButton?.addEventListener(
+        "click",
+        resetAISettings
+    );
+
     updateAISettingsVisibility();
     updateAISettingsButtons();
 }
@@ -831,6 +964,14 @@ function updateAISettingsButtons(message = null) {
     if (aiSettingsSaveButton) {
         aiSettingsSaveButton.disabled = (
             !bridgeReady ||
+            !aiSettingsLoaded ||
+            !unsaved ||
+            isAISettingsSaving
+        );
+    }
+
+    if (aiSettingsResetButton) {
+        aiSettingsResetButton.disabled = (
             !aiSettingsLoaded ||
             !unsaved ||
             isAISettingsSaving
@@ -1798,6 +1939,18 @@ function updateHistoryComposer() {
         return;
     }
 
+    const inputUnavailable = (
+        !bridgeReady ||
+        isHistoryProcessing ||
+        isConversationLoading
+    );
+
+    historyMessageInput.disabled = inputUnavailable;
+    historyMessageInput.setAttribute(
+        "aria-disabled",
+        String(inputUnavailable)
+    );
+
     const length = historyMessageInput.value.length;
     const hasMessage = historyMessageInput.value.trim().length > 0;
 
@@ -1845,6 +1998,10 @@ function setHistoryProcessing(processing) {
     }
 
     updateHistoryComposer();
+    updateConversationHeader(
+        activeConversationTitleValue,
+        Boolean(activeConversationId)
+    );
 }
 
 function clearConversationHistory() {
@@ -1991,11 +2148,20 @@ function updateConversationHeader(title, hasConversation) {
     );
 
     if (conversationRenameButton) {
-        conversationRenameButton.disabled = !hasConversation;
+        conversationRenameButton.disabled = (
+            !bridgeReady ||
+            (!hasConversation && !isNewConversationDraft) ||
+            isHistoryProcessing ||
+            isConversationLoading
+        );
     }
 
     if (conversationDeleteButton) {
-        conversationDeleteButton.disabled = !hasConversation;
+        conversationDeleteButton.disabled = (
+            !hasConversation ||
+            isHistoryProcessing ||
+            isConversationLoading
+        );
     }
 }
 
@@ -2152,6 +2318,8 @@ async function openConversation(conversationId) {
         }
 
         activeConversationId = String(result.conversation.id);
+        isNewConversationDraft = false;
+        pendingConversationTitle = null;
 
         updateConversationHeader(
             result.conversation.title,
@@ -2176,6 +2344,10 @@ async function openConversation(conversationId) {
     } finally {
         isConversationLoading = false;
         updateHistoryComposer();
+        updateConversationHeader(
+            activeConversationTitleValue,
+            Boolean(activeConversationId)
+        );
 
         if (succeeded) {
             updateSystemStatus("SYSTEM READY");
@@ -2193,6 +2365,8 @@ function startNewConversation() {
     }
 
     activeConversationId = null;
+    isNewConversationDraft = true;
+    pendingConversationTitle = null;
 
     updateConversationHeader("New Conversation", false);
     clearConversationHistory();
@@ -2337,12 +2511,34 @@ function showConversationModal({
 
 
 async function renameActiveConversation() {
+    const isDraft = !activeConversationId && isNewConversationDraft;
+
     if (
-        !activeConversationId ||
+        (!activeConversationId && !isDraft) ||
         !bridgeReady ||
         isHistoryProcessing ||
         isConversationLoading
     ) {
+        return;
+    }
+
+    const newTitle = await showConversationModal({
+        title: isDraft ? "Name New Conversation" : "Rename Conversation",
+        message: isDraft
+            ? "Choose a name. It will be saved when you send the first message."
+            : "Enter a new name for this conversation.",
+        inputValue: activeConversationTitleValue,
+        confirmLabel: "Save Changes",
+        showInput: true,
+    });
+
+    if (newTitle === null) {
+        return;
+    }
+
+    if (isDraft) {
+        pendingConversationTitle = newTitle;
+        updateConversationHeader(newTitle, false);
         return;
     }
 
@@ -2352,18 +2548,6 @@ async function renameActiveConversation() {
         showError(
             new Error("Rename conversation API is unavailable.")
         );
-        return;
-    }
-
-    const newTitle = await showConversationModal({
-        title: "Rename Conversation",
-        message: "Enter a new name for this conversation.",
-        inputValue: activeConversationTitleValue,
-        confirmLabel: "Save Changes",
-        showInput: true,
-    });
-
-    if (newTitle === null) {
         return;
     }
 
@@ -2390,10 +2574,57 @@ async function renameActiveConversation() {
             conversationSearchInput?.value?.trim() || ""
         );
 
+        pendingConversationTitle = null;
+        isNewConversationDraft = false;
         setConversationSelection(activeConversationId);
 
     } catch (error) {
         showError(error, "Unable to rename conversation.");
+    }
+}
+
+async function persistPendingConversationTitle(api) {
+    if (!activeConversationId || !pendingConversationTitle) {
+        return true;
+    }
+
+    if (!api || typeof api.rename_conversation !== "function") {
+        pendingConversationTitle = null;
+        showError(
+            new Error("Rename conversation API is unavailable.")
+        );
+        return false;
+    }
+
+    const requestedTitle = pendingConversationTitle;
+
+    try {
+        const result = await api.rename_conversation(
+            activeConversationId,
+            requestedTitle
+        );
+
+        if (!result?.success) {
+            throw new Error(
+                result?.error || "Unable to save the new conversation name."
+            );
+        }
+
+        pendingConversationTitle = null;
+        isNewConversationDraft = false;
+
+        updateConversationHeader(
+            result.conversation?.title || requestedTitle,
+            true
+        );
+
+        return true;
+
+    } catch (error) {
+        showError(error, "The conversation was created, but its name could not be saved.");
+        isNewConversationDraft = false;
+        updateConversationHeader(requestedTitle, true);
+        return false;
     }
 }
 
@@ -2549,6 +2780,7 @@ async function handleHistoryMessageSubmit(event) {
 
         if (result?.conversation_id) {
             activeConversationId = String(result.conversation_id);
+            await persistPendingConversationTitle(api);
         }
 
         if (result?.success && !activeConversationId) {
@@ -2559,6 +2791,7 @@ async function handleHistoryMessageSubmit(event) {
 
         if (!result?.success) {
             if (result?.user_message_saved && activeConversationId) {
+                isNewConversationDraft = false;
                 updateConversationHeader(
                     activeConversationTitleValue === "New Conversation"
                         ? message.slice(0, 80)
@@ -2596,6 +2829,7 @@ async function handleHistoryMessageSubmit(event) {
         }
 
         if (activeConversationId) {
+            isNewConversationDraft = false;
             updateConversationHeader(
                 activeConversationTitleValue === "New Conversation"
                     ? message.slice(0, 80)
@@ -2743,6 +2977,10 @@ async function initializeBridge() {
             bridgeReady = true;
 
             updateSystemStatus(`${appInfo.name} CONNECTED`);
+            updateConversationHeader(
+                activeConversationTitleValue,
+                Boolean(activeConversationId)
+            );
             await loadSettings();
             await loadAISettings();
             updateComposer();
@@ -3608,5 +3846,9 @@ function updateGreeting() {
         greeting = "Good Night";
     }
 
-    greetingElement.textContent = greeting;
+    greetingElement.textContent = greeting.replace(/[,:;.!?]+$/, "");
 }
+
+updateGreeting();
+window.setInterval(updateGreeting, 60_000);
+window.addEventListener("focus", updateGreeting);

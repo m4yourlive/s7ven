@@ -248,25 +248,32 @@ class WebViewApplication:
 
             self._started = True
             webview_api.start(debug=debug, gui="qt")
+
         finally:
             self._exit_requested = True
-            self._closed = True
-            self._stop_tray()
-            self._stop_owned_runtime()
+
+            try:
+                self._stop_tray()
+            finally:
+                self._closed = True
+                self._stop_owned_runtime()
+
 
     def close(self) -> None:
         """Close the application and stop its background services."""
-        if self._closed:
+        if self._closed or self._exit_requested:
             return
 
         self._exit_requested = True
 
-        self._stop_tray()
+        try:
+            self._stop_tray()
 
-        if self._window is not None:
-            self._window.destroy()
-
-        self._closed = True
+            if self._window is not None:
+                self._window.destroy()
+        finally:
+            self._closed = True
+            self._stop_owned_runtime()
 
     def _on_webview_before_show(self, *_args: Any) -> None:
         """Inspect the native WebView backend."""
