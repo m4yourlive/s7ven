@@ -3605,6 +3605,9 @@ async function handleVoiceRecordingStop() {
             24000,
             homeConversationId
         );
+        if (result?.conversation_id) {
+            homeConversationId = String(result.conversation_id);
+        }
 
         if (!result?.success) {
             console.error("[S7VEN DEBUG] Audio processing failed:", result);

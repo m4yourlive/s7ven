@@ -19,7 +19,7 @@ from seven.core.config.config_schema import AIConfig
 from seven.core.conversations.context_injector import ContextInjector
 from seven.core.conversations.memory_retriever import MemoryRetriever
 from seven.core.conversations.memory_service import MemoryService
-
+from seven.core.conversations.message_service import MessageService
 
 @pytest.fixture
 def pipeline_components():
@@ -98,6 +98,39 @@ async def test_pipeline_generate(pipeline_components):
     assert pipeline.context.message_count == 2
     assert pipeline.context.history[0].role == MessageRole.USER
     assert pipeline.context.history[1].role == MessageRole.ASSISTANT
+
+
+@pytest.mark.asyncio
+async def test_pipeline_does_not_update_context_when_persistence_fails(
+    pipeline_components,
+):
+    pipeline, provider = pipeline_components
+
+    expected_response = GenerationResponse(
+        content="Hello from S7VEN.",
+        model="gpt-4o-mini",
+        provider="openai",
+    )
+
+    provider.generate = AsyncMock(return_value=expected_response)
+
+    message_service = MessageService(session=AsyncMock())
+    message_service.create = AsyncMock(
+        side_effect=[
+            SimpleNamespace(id="user-message"),
+            RuntimeError("Assistant message persistence failed."),
+        ]
+    )
+
+    with pytest.raises(RuntimeError, match="persistence failed"):
+        await pipeline.generate(
+            "Hello!",
+            message_service=message_service,
+            conversation_id="conversation-1",
+        )
+
+    assert message_service.create.await_count == 2
+    assert pipeline.context.message_count == 0
 
 
 @pytest.mark.asyncio
