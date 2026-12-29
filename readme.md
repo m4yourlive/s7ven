@@ -46,14 +46,17 @@ S7VEN is a Windows desktop AI companion designed to bring conversations, memory,
 
 S7VEN combines cloud-based and local AI providers with a desktop interface, persistent conversation history, memory management, and optional voice capabilities.
 
-The project is currently in its early development stage. This first public release introduces the core application and its initial capabilities.
+Version 0.2.0 builds on the initial release with improvements to AI provider configuration, model discovery, personalization, and application integration.
 
 ## Features
 
 - **AI Conversations** — Interact with AI through a dedicated desktop interface.
 - **Multiple AI Providers** — Supports OpenAI and locally hosted models through Ollama.
+- **Model Discovery** — Discover available local models through Ollama.
+- **AI Configuration** — Configure AI providers and models within the application.
 - **Conversation History** — Keep and manage previous conversations.
 - **Memory System** — Store and manage information used to provide conversational context.
+- **Personalization** — Customize the AI experience.
 - **Voice Interaction** — Optional local speech-to-text and text-to-speech support.
 - **Desktop Integration** — Windows desktop application with system tray support.
 - **AI-powered Tools** — Includes filesystem, scheduling, background task, and workflow capabilities.
@@ -63,18 +66,17 @@ The project is currently in its early development stage. This first public relea
 
 Screenshots will be added in a future documentation update.
 
-# S7VEN v0.1.0 — Installation & Setup Guide
+# S7VEN v0.2.0 — Installation & Setup Guide
 
-This guide explains how to install S7VEN v0.1.0 on Windows and configure its local AI runtime using Ollama and Qwen 3.5.
+This guide explains how to install S7VEN v0.2.0 on Windows and configure its AI runtime using Ollama and compatible models.
 
-No Python installation, Git installation, or OpenAI API key is required.
+No Python installation or Git installation is required. An OpenAI API key is only needed if you choose to use OpenAI.
 
 ## 1. Download S7VEN
 
-1. Open the [S7VEN v0.1.0 GitHub Release](https://github.com/m4yourlive/s7ven/releases/tag/v0.1.0).
-2. Download these two files:
+1. Open the [S7VEN v0.2.0 GitHub Release](https://github.com/m4yourlive/s7ven/releases/tag/v0.2.0).
+2. Download this file:
    - `S7VEN-Setup.exe`
-   - `SHA256SUMS.txt`
 
 Always download S7VEN from the official GitHub repository.
 
@@ -86,12 +88,12 @@ Before running the installer, open PowerShell in the download folder and execute
 (Get-FileHash .\S7VEN-Setup.exe -Algorithm SHA256).Hash.ToLower()
 ```
 
-Compare the result with the hash in `SHA256SUMS.txt`.
+Compare the result with the published SHA-256 value:
 
-Expected SHA-256 for v0.1.0:
+### Expected SHA-256 for v0.2.0:
 
 ```text
-6b3e960632773cd2d086963191779e3cd61b203df6142a6d2052264e7e56d5ca
+d2e7faff0ca56768edff1d989b80ca9fdcc101f1e8d622196d7dd1396b5da2cd
 ```
 
 Do not install the file if the checksum does not match.
@@ -105,7 +107,7 @@ Do not install the file if the checksum does not match.
 
 ### Windows SmartScreen Notice
 
-S7VEN v0.1.0 is not digitally signed with a commercial code-signing certificate.
+S7VEN v0.2.0 is not digitally signed with a commercial code-signing certificate.
 
 Windows may display a "Windows protected your PC" warning or identify the publisher as unknown.
 
@@ -119,7 +121,7 @@ Never disable Windows Defender or ignore an actual malware detection.
 
 ## 3. Install Ollama
 
-S7VEN v0.1.0 uses Ollama to run its local AI model.
+S7VEN v0.2.0 uses Ollama to run its local AI model.
 
 1. Visit the official [Ollama for Windows download page](https://ollama.com/download/windows).
 2. Download the Windows installer.
@@ -134,7 +136,7 @@ http://localhost:11434
 
 ## 4. Download the Qwen AI Model
 
-S7VEN v0.1.0 is preconfigured to use:
+S7VEN v0.2.0 is preconfigured to use:
 
 **Qwen 3.5 4B**
 
@@ -176,26 +178,29 @@ If Qwen responds, the local AI model is working.
 
 Press `Ctrl+C` to exit the interactive session.
 
+**Note:** S7VEN v0.2.0 supports AI provider and model configuration. Qwen 3.5 4B is the recommended default local model, not the only supported model.
+
 ## 5. Launch S7VEN
 
-After installing Ollama and downloading Qwen:
+After installing Ollama and downloading your preferred model:
 
 1. Make sure Ollama is running.
 2. Launch S7VEN.
-3. Open the Conversations section.
-4. Send a test message.
+3. Open the AI configuration or provider settings.
+4. Select and configure your preferred provider and model.
+5. Open the Conversations section.
+6. Send a test message.
 
-S7VEN v0.1.0 already includes the following local AI configuration:
+For the default Ollama setup, use the following connection details:
 
 | Setting | Value |
 |---|---|
-| AI Mode | `local` |
 | Provider | `ollama` |
 | Model | `qwen3.5:4b` |
 | API Base URL | `http://localhost:11434/v1` |
 | Request Timeout | `60` seconds |
 
-No manual provider configuration is required for the default setup.
+The selected provider and model determine the active AI configuration.
 
 ## 6. Troubleshooting
 
@@ -245,7 +250,7 @@ For the default Qwen 3.5 4B configuration, 16 GB RAM or more is recommended.
 
 ## 7. Privacy & Local AI
 
-S7VEN uses a locally running Ollama instance for its default AI configuration.
+S7VEN supports locally running AI models through Ollama.
 
 With the default local setup:
 - AI inference runs on your own computer.
@@ -253,18 +258,18 @@ With the default local setup:
 - No OpenAI API key is required.
 - Downloading Ollama and the model requires an internet connection.
 
-Other online integrations or connected services may still require internet access.
+Cloud AI providers and other online integrations may process data through external services. Their use may require internet access and applicable credentials.
 
 ## Useful Links
 
 - [S7VEN GitHub Repository](https://github.com/m4yourlive/s7ven)
-- [S7VEN v0.1.0 Release](https://github.com/m4yourlive/s7ven/releases/tag/v0.1.0)
+- [S7VEN v0.2.0 Release](https://github.com/m4yourlive/s7ven/releases/tag/v0.2.0)
 - [Ollama for Windows](https://ollama.com/download/windows)
 - [Qwen 3.5 Model Library](https://ollama.com/library/qwen3.5)
 
 ## System Requirements
 
-S7VEN v0.1.0 runs on Windows and uses Ollama to run its default local AI model, Qwen 3.5.
+S7VEN v0.2.0 runs on Windows and supports cloud and local AI providers. Hardware requirements for local inference depend on the selected model.
 
 ### Operating System
 - Windows 10 or later (64-bit).
@@ -281,7 +286,7 @@ S7VEN v0.1.0 runs on Windows and uses Ollama to run its default local AI model, 
 
 **AI Model Requirements**
 
-S7VEN v0.1.0 is preconfigured to use `qwen3.5:4b`, which requires approximately 3.3–4.0 GB of model storage.
+S7VEN v0.2.0 is preconfigured to use `qwen3.5:4b`, which requires approximately 3.3–4.0 GB of model storage.
 
 - 16 GB RAM is recommended for the default Qwen 3.5 4B model.
 - Systems with 8 GB RAM should use a smaller model, such as Qwen 3.5 2B, with a corresponding model configuration change.
@@ -299,7 +304,7 @@ See the [Installation Guide](docs/INSTALLATION.md) for the complete setup instru
 
 ## Security & Windows SmartScreen
 
-S7VEN v0.1.0 is currently distributed without a commercial code-signing certificate.
+S7VEN v0.2.0 is currently distributed without a commercial code-signing certificate.
 
 Windows SmartScreen may display a "Windows protected your PC" warning because the application publisher has not been verified.
 
@@ -318,7 +323,7 @@ Only proceed if you have verified the download and trust its source.
 
 ## AI Provider Setup
 
-S7VEN supports two initial provider options:
+S7VEN supports cloud and local AI providers.
 
 ### OpenAI
 
@@ -349,8 +354,8 @@ Users should review their selected provider's data policies before sending sensi
 
 ## Development Status
 
-**Version:** 0.1.0  
-**Release:** First Public Release  
+**Version:** 0.2.0
+**Release:** v0.2.0
 **Stability:** Early-stage
 
 S7VEN is actively evolving. Some capabilities may have limitations, and interfaces or configurations may change in future releases.
