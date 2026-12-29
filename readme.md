@@ -12,9 +12,13 @@
 <a href="https://x.com/s7venai">
   <img src="https://img.shields.io/badge/X-Follow-141414?style=for-the-badge&logo=x&logoColor=white" alt="Follow on X">
 </a>
+<a href="https://github.com/m4yourlive/s7ven/releases/latest">
+  <img src="https://img.shields.io/badge/Version-v0.2.0-FF2D2D?style=for-the-badge" alt="S7VEN v0.2.0">
+</a>
 <a href="https://s7ven-nine.vercel.app/index.html">
   <img src="https://img.shields.io/badge/Website-Visit-FF2D2D?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Visit website">
 </a>
+
 <br><br>
 
 <br>
