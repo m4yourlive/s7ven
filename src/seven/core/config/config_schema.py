@@ -22,7 +22,7 @@ class StrictConfigModel(BaseModel):
 
 class AppIdentityConfig(StrictConfigModel):
     name: str = "Seven"
-    version: str = "0.1.0"
+    version: str = "0.2.0"
     environment: str = "development"
 
 class RuntimeConfig(StrictConfigModel):
