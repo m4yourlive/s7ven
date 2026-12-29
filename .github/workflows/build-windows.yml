@@ -1,0 +1,72 @@
+name: Build S7VEN Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - recovery/v020-on-origin
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository with LFS
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: "x64"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install project and build dependencies
+        run: |
+          uv sync --frozen --no-dev
+          uv pip install --python .venv\Scripts\python.exe pyinstaller>=6.22.3
+
+      - name: Verify voice model
+        shell: pwsh
+        run: |
+          $model = Get-Item "data/voice/models/en_US-lessac-medium.onnx"
+          if ($model.Length -lt 1000000) {
+            throw "Piper model is missing or is an LFS pointer."
+          }
+
+      - name: Build S7VEN
+        run: |
+          uv run pyinstaller --clean --noconfirm S7VEN.spec
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force installer | Out-Null
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" S7VEN.iss
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup compilation failed."
+          }
+
+      - name: Generate SHA256
+        shell: pwsh
+        run: |
+          Get-FileHash installer/S7VEN-Setup.exe -Algorithm SHA256 |
+            Format-List
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: S7VEN-Windows-x64-v0.2.0
+          path: installer/S7VEN-Setup.exe
+          if-no-files-found: error
+          retention-days: 30

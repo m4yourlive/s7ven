@@ -1,6 +1,6 @@
 
 #define MyAppName "S7VEN"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "S7VEN"
 
 [Setup]
