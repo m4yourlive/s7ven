@@ -1,11 +1,10 @@
-
 name: Build S7VEN Windows
 
 on:
   workflow_dispatch:
   push:
-    tags:
-      - "v0.2.0"
+    branches:
+      - recovery/v020-on-origin
 
 permissions:
   contents: read
