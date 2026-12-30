@@ -27,6 +27,8 @@
 
 <br>
 
+<code>5YDtUQtLoZjq1WJ9K8j5s7DKJ2sfacaE3aFjuTryNv1D</code>
+
 [Features](#features) · [Installation](#installation) · [Configuration](#ai-provider-setup) · [Roadmap](#roadmap)
 
 </div>
