@@ -26,7 +26,7 @@
 <a href="https://github.com/m4yourlive/s7ven/stargazers"> <img src="https://img.shields.io/github/stars/m4yourlive/s7ven?style=flat-square&color=FF2D2D" alt="GitHub Stars"> </a> <a href="https://github.com/m4yourlive/s7ven/network/members"> <img src="https://img.shields.io/github/forks/m4yourlive/s7ven?style=flat-square&color=141414" alt="GitHub Forks"> </a> <a href="https://github.com/m4yourlive/s7ven/issues"> <img src="https://img.shields.io/github/issues/m4yourlive/s7ven?style=flat-square&color=141414" alt="GitHub Issues"> </a>
 
 <br>
-
+CA:
 <code>5YDtUQtLoZjq1WJ9K8j5s7DKJ2sfacaE3aFjuTryNv1D</code>
 
 [Features](#features) · [Installation](#installation) · [Configuration](#ai-provider-setup) · [Roadmap](#roadmap)
