@@ -98,6 +98,11 @@ class OpenAIProvider(AIProvider):
         self._closed = False
 
     @property
+    def is_closed(self) -> bool:
+        """Return whether the provider has released its resources."""
+        return self._closed
+
+    @property
     def name(self) -> str:
         return self._provider_name
 

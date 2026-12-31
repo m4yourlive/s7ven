@@ -106,8 +106,14 @@ def test_runtime_rejects_invalid_config() -> None:
         OllamaRuntime(None)
 
 
+def test_schema_rejects_invalid_local_base_url() -> None:
+    with pytest.raises(ValueError, match="URL must use HTTP or HTTPS"):
+        AIConfig(mode="local", local_base_url="invalid-url")
+
+
 def test_runtime_rejects_invalid_base_url() -> None:
-    config = AIConfig(
+    # Exercise the runtime guard with an unvalidated configuration.
+    config = AIConfig.model_construct(
         mode="local",
         local_base_url="invalid-url",
     )

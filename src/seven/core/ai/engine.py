@@ -102,12 +102,7 @@ class AIEngine:
     @staticmethod
     def _is_provider_closed(provider: AIProvider) -> bool:
         """Check whether a provider has already been closed."""
-        is_closed = getattr(provider, "is_closed", False)
-
-        if isinstance(is_closed, bool) and is_closed:
-            return True
-
-        return getattr(provider, "_closed", False) is True
+        return provider.is_closed is True
 
     @staticmethod
     def _normalize_generation_error(
@@ -273,20 +268,29 @@ class AIEngine:
         if on_switch is not None and not callable(on_switch):
             raise TypeError("on_switch must be callable.")
 
-        if provider is self._provider:
+        if provider is self._provider and not self._switching:
+            if self._is_provider_closed(provider):
+                raise AIProviderUnavailableError("Cannot activate a closed provider.")
             if on_switch is not None:
                 on_switch()
-            return self._provider
-
-        previous_provider = self._provider
+            return provider
 
         await self._begin_switch()
+        previous_provider = self._provider
 
         registry = self._provider_registry
         previous_registered_provider: AIProvider | None = None
         registry_changed = False
 
         try:
+            if self._is_provider_closed(provider):
+                raise AIProviderUnavailableError("Cannot activate a closed provider.")
+
+            if provider is self._provider:
+                if on_switch is not None:
+                    on_switch()
+                return provider
+
             if registry is not None:
                 if registry.has_provider(provider.name):
                     registered_provider = registry.get(provider.name)

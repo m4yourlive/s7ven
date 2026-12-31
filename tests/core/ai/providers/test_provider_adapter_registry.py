@@ -104,3 +104,20 @@ def test_default_registry_keeps_openai_and_compatible_fallback() -> None:
     assert registry.supports("gemini") is True
     assert registry.supports("grok") is True
     assert registry.supports("custom-provider") is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["openai", "private-gateway"])
+async def test_configured_endpoint_and_provider_lifecycle(name):
+    registry = create_default_provider_adapter_registry()
+    endpoint = "https://gateway.example.test/custom/v1"
+    provider = registry.build(
+        AIConfig(provider=name, model="private-model", api_base_url=endpoint),
+        "offline-test-key",
+    )
+    assert provider.name == name
+    assert str(provider._client.base_url).rstrip("/") == endpoint
+    assert not provider.is_closed
+    await provider.close()
+    await provider.close()
+    assert provider.is_closed
