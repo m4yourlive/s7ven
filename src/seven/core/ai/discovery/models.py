@@ -16,6 +16,8 @@ class DiscoveredModel:
     name: str
     provider: str
     source: Literal["local", "cloud"]
+    size_bytes: int | None = None
+    family: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -44,7 +44,11 @@ from seven.gui.windows_startup import (
     is_startup_enabled,
 )
 
+from dataclasses import asdict
+
 from seven.core.ai.discovery.ollama_discovery import OllamaModelDiscovery
+from seven.core.ai.exceptions import AIAuthenticationError, AIRateLimitError
+from seven.core.config.config_schema import AIConfig, AppIdentityConfig
 
 from seven.core.ai.models import AIMessage, GenerationResponse, MessageRole
 
@@ -130,7 +134,7 @@ class FrontendBridge:
         """Return basic application information."""
         return {
             "name": "S7VEN",
-            "version": "0.2.0",
+            "version": AppIdentityConfig().version,
             "status": "ready",
         }
 
@@ -182,15 +186,34 @@ class FrontendBridge:
                 "api_base_url": config.api_base_url,
                 "local_base_url": config.local_base_url,
                 "local_runtime": config.local_runtime,
+                "personality_preset": config.personality_preset,
+                "assistant_name": config.assistant_name,
+                "response_style": config.response_style,
+                "custom_instructions": config.custom_instructions,
                 "api_key_configured": api_key_configured,
             }
 
         except Exception:
-            logger.exception("Failed to retrieve AI settings.")
+            logger.warning("Failed to retrieve AI settings.")
             return {
                 "success": False,
                 "error": "Failed to retrieve AI settings.",
             }
+
+    def get_model_capabilities(self) -> dict[str, Any]:
+        """Expose effective capabilities for the currently configured model."""
+        if self._ai_configuration_coordinator_provider is None:
+            return {"success": False, "error": "AI configuration is unavailable."}
+
+        try:
+            coordinator = self._ai_configuration_coordinator_provider()
+            return {
+                "success": True,
+                "capabilities": asdict(coordinator.get_model_capabilities()),
+            }
+        except Exception:
+            logger.exception("Failed to retrieve model capabilities.")
+            return {"success": False, "error": "Model capabilities are unavailable."}
 
     def save_ai_settings(
         self,
@@ -246,13 +269,49 @@ class FrontendBridge:
             }
 
         except Exception:
-            logger.exception("Failed to save AI settings.")
+            logger.warning("Failed to save AI settings.")
             return {
                 "success": False,
                 "error": "Failed to save AI settings.",
             }
 
-    def discover_local_models(self) -> dict[str, Any]:
+    def delete_ai_api_key(self) -> dict[str, Any]:
+        """Delete the saved cloud credential and return to local mode."""
+        if self._ai_configuration_coordinator_provider is None:
+            return {"success": False, "error": "Credential management is unavailable."}
+        try:
+            coordinator = self._ai_configuration_coordinator_provider()
+            self._run_async(coordinator.delete_api_key())
+            return {"success": True}
+        except Exception:
+            logger.warning("Failed to delete the saved AI credential.")
+            return {
+                "success": False,
+                "error": "Could not remove the key. Check your credential store and local runtime.",
+            }
+
+    def test_ai_connection(self, settings: Mapping[str, Any]) -> dict[str, Any]:
+        """Test the form values without saving them."""
+        if not isinstance(settings, Mapping) or self._ai_configuration_coordinator_provider is None:
+            return {"success": False, "error": "Connection testing is unavailable."}
+
+        updates = dict(settings)
+        api_key = updates.pop("api_key", None)
+        try:
+            coordinator = self._ai_configuration_coordinator_provider()
+            self._run_async(coordinator.test_connection(updates, api_key=api_key))
+            return {"success": True}
+        except AIAuthenticationError:
+            error = "Authentication failed. Check the API key."
+        except AIRateLimitError:
+            error = "Rate limit reached. Try again later."
+        except Exception:
+            error = "Connection failed. Check the endpoint, model, API key, or local server."
+        return {"success": False, "error": error}
+
+    def discover_local_models(
+        self, settings: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Discover locally installed AI models."""
         if self._config_manager_provider is None:
             return {
@@ -269,6 +328,13 @@ class FrontendBridge:
         try:
             config = self._config_manager_provider().config.ai
 
+            if settings is not None:
+                config = AIConfig.model_validate({
+                    "mode": "local",
+                    "local_runtime": settings.get("local_runtime", config.local_runtime),
+                    "local_base_url": settings.get("local_base_url"),
+                })
+
             if config.local_runtime != "ollama":
                 return {
                     "success": False,
@@ -276,7 +342,7 @@ class FrontendBridge:
                 }
 
             discovery = self._ollama_model_discovery_provider(
-                base_url=config.local_base_url,
+                base_url=config.local_base_url or "http://localhost:11434",
                 timeout=10.0,
             )
 
@@ -293,6 +359,8 @@ class FrontendBridge:
                         "name": model.name,
                         "provider": model.provider,
                         "source": model.source,
+                        "size_bytes": getattr(model, "size_bytes", None),
+                        "family": getattr(model, "family", None),
                     }
                     for model in result.models
                 ],

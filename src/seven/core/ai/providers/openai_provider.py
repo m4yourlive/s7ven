@@ -3,6 +3,7 @@
 
 import json
 import sys
+from dataclasses import replace
 from collections.abc import AsyncIterator
 from typing import Any, NoReturn
 
@@ -78,6 +79,11 @@ class OpenAIProvider(AIProvider):
                 "Capabilities must be a ProviderCapabilities instance."
             )
 
+        self._use_official_model_metadata = (
+            provider_name.strip().casefold() == "openai"
+            and base_url is None
+            and capabilities is None
+        )
         self._model = model.strip()
         self._provider_name = provider_name.strip().casefold()
 
@@ -98,6 +104,11 @@ class OpenAIProvider(AIProvider):
         self._closed = False
 
     @property
+    def is_closed(self) -> bool:
+        """Return whether the provider has released its resources."""
+        return self._closed
+
+    @property
     def name(self) -> str:
         return self._provider_name
 
@@ -105,6 +116,19 @@ class OpenAIProvider(AIProvider):
     def capabilities(self) -> ProviderCapabilities:
         """Return the capabilities configured for this provider."""
         return self._capabilities
+
+    def capabilities_for_model(self, model: str) -> ProviderCapabilities:
+        """Apply known model limits only to the official OpenAI adapter."""
+        if self._use_official_model_metadata:
+            if model in {"gpt-4o", "gpt-4o-mini"}:
+                return replace(self.capabilities, context_window_tokens=128_000)
+            if model == "gpt-3.5-turbo-0301":
+                return replace(
+                    self.capabilities,
+                    supports_function_calling=False,
+                    context_window_tokens=4_096,
+                )
+        return self.capabilities
 
     @property
     def _provider_label(self) -> str:
@@ -121,7 +145,7 @@ class OpenAIProvider(AIProvider):
         """Convert messages into OpenAI-compatible format."""
         CapabilityHandler.validate_system_messages(
             request.messages,
-            self.capabilities,
+            self.capabilities_for_model(request.model),
             self._provider_label,
         )
 
@@ -176,7 +200,7 @@ class OpenAIProvider(AIProvider):
         options.update(
             CapabilityHandler.build_generation_options(
                 request,
-                self.capabilities,
+                self.capabilities_for_model(request.model),
                 max_tokens_key="max_tokens",
                 include_unset_max_tokens=True,
             )
@@ -185,7 +209,7 @@ class OpenAIProvider(AIProvider):
         options.update(
             CapabilityHandler.build_function_calling_options(
                 request,
-                self.capabilities,
+                self.capabilities_for_model(request.model),
                 self._provider_label,
             )
         )
@@ -352,39 +376,39 @@ class OpenAIProvider(AIProvider):
             raise AIAuthenticationError(
                 f"{message_prefix} authentication failed "
                 f"(HTTP {status_code})."
-            )
+            ) from None
 
         if status_code == 404:
             raise AIConfigurationError(
                 f"{message_prefix} resource was not found "
                 f"(HTTP {status_code}). Check the endpoint and model."
-            )
+            ) from None
 
         if status_code in (408, 504):
             raise AIProviderTimeoutError(
                 f"{message_prefix} timed out (HTTP {status_code})."
-            )
+            ) from None
 
         if status_code == 429:
             raise AIRateLimitError(
                 f"{message_prefix} rate limit exceeded."
-            )
+            ) from None
 
         if status_code in (400, 422):
             raise AIRequestError(
                 f"{message_prefix} rejected the request "
                 f"(HTTP {status_code})."
-            )
+            ) from None
 
         if status_code >= 500:
             raise AIProviderUnavailableError(
                 f"{message_prefix} service is unavailable "
                 f"(HTTP {status_code})."
-            )
+            ) from None
 
         raise AIProviderError(
             f"{message_prefix} failed with HTTP {status_code}."
-        )
+        ) from None
 
     def _normalize_sdk_error(
         self,
@@ -396,22 +420,22 @@ class OpenAIProvider(AIProvider):
         if isinstance(error, APITimeoutError):
             raise AIProviderTimeoutError(
                 f"{self._provider_label} {operation} timed out."
-            ) from error
+            ) from None
 
         if isinstance(error, AuthenticationError):
             raise AIAuthenticationError(
                 f"{self._provider_label} authentication failed."
-            ) from error
+            ) from None
 
         if isinstance(error, RateLimitError):
             raise AIRateLimitError(
                 f"{self._provider_label} rate limit exceeded."
-            ) from error
+            ) from None
 
         if isinstance(error, APIConnectionError):
             raise AIProviderNetworkError(
                 f"Network connection to {self._provider_label} failed."
-            ) from error
+            ) from None
 
         if isinstance(error, APIStatusError):
             self._raise_status_error(
@@ -422,11 +446,19 @@ class OpenAIProvider(AIProvider):
         if isinstance(error, APIError):
             raise AIProviderError(
                 f"An {self._provider_label} API error occurred."
-            ) from error
+            ) from None
 
         raise AIProviderError(
             f"An unexpected {self._provider_label} provider error occurred."
-        ) from error
+        ) from None
+
+    async def validate_connection(self) -> None:
+        """Check access to the configured model without generating text."""
+        self._ensure_open()
+        try:
+            await self._client.models.retrieve(self._model)
+        except Exception as exc:
+            self._normalize_sdk_error(exc, operation="connection validation")
 
     async def generate(
         self,
@@ -483,7 +515,7 @@ class OpenAIProvider(AIProvider):
             )
 
         CapabilityHandler.validate_streaming(
-            self.capabilities,
+            self.capabilities_for_model(request.model),
             self._provider_label,
         )
 

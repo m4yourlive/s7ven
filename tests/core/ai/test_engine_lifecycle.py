@@ -589,3 +589,15 @@ async def test_failed_switch_restores_replaced_registry_provider() -> None:
     assert engine.provider is old_local_provider
     assert registry.get("local") is old_local_provider
     assert registry.get("openai") is openai_provider
+
+@pytest.mark.asyncio
+async def test_closed_candidate_preserves_active_provider():
+    active = DummyProvider("active")
+    candidate = DummyProvider("candidate")
+    engine = AIEngine(active)
+    assert not candidate.is_closed
+    candidate._closed = True
+    with pytest.raises(AIProviderUnavailableError, match="closed"):
+        await engine.switch_provider_instance(candidate)
+    assert engine.provider is active
+    await engine.close()

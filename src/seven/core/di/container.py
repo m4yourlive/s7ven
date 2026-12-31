@@ -23,11 +23,12 @@ from seven.core.ai.interfaces import AIProvider
 from seven.core.ai.pipeline import AIResponsePipeline
 from seven.core.ai.prompts import DEFAULT_PROMPTS, PromptManager
 from seven.core.ai.providers import ProviderRegistry
-from seven.core.ai.providers.openai_compatible_provider import (
-    OpenAICompatibleProvider,
+from seven.core.ai.providers.adapter_registry import (
+    ProviderAdapterRegistry,
+    create_default_provider_adapter_registry,
 )
-from seven.core.ai.providers.openai_provider import OpenAIProvider
 from seven.core.ai.request_factory import GenerationRequestFactory
+from seven.core.ai.runtimes.llama_cpp_runtime import LlamaCppRuntime
 from seven.core.ai.runtimes import LocalRuntimeFactory, OllamaRuntime
 from seven.core.config import AppConfig, ConfigurationManager, CredentialStore
 from seven.core.config.config_schema import AIConfig
@@ -152,17 +153,6 @@ def get_ai_provider_mode(
     return mode
 
 
-def get_ai_provider_kind(
-    config_manager: ConfigurationManager,
-) -> str:
-    """Resolve the provider implementation from AI configuration."""
-    provider_name = config_manager.config.ai.provider.strip().casefold()
-
-    if provider_name == "openai":
-        return "openai"
-
-    return "openai_compatible"
-
 def resolve_provider_api_key(
     config: AIConfig,
     provider_name: str,
@@ -191,77 +181,82 @@ def resolve_provider_api_key(
 
 
 
+def get_ai_provider_kind(
+    config_manager: ConfigurationManager,
+) -> str:
+    """Resolve the API adapter category from AI configuration."""
+    provider_name = config_manager.config.ai.provider.strip().casefold()
+    return "openai" if provider_name == "openai" else "openai_compatible"
+
+
+def _validated_ai_config(config: Any) -> AIConfig:
+    """Normalize config-like objects used by DI tests and integrations."""
+    if isinstance(config, AIConfig):
+        return config
+    try:
+        values = vars(config)
+    except TypeError as exc:
+        raise AIConfigurationError("AI configuration is invalid.") from exc
+    try:
+        return AIConfig.model_validate(values)
+    except Exception as exc:
+        raise AIConfigurationError("AI configuration is invalid.") from exc
+
+
 def create_openai_provider(
     config_manager: ConfigurationManager,
     credential_store: CredentialStore,
-) -> OpenAIProvider:
-    """Create the native OpenAI provider from application configuration."""
-    config = config_manager.config.ai
-
+    adapter_registry: ProviderAdapterRegistry,
+) -> AIProvider:
+    """Create the native OpenAI adapter through the shared registry."""
+    config = _validated_ai_config(config_manager.config.ai)
     if config.provider.strip().casefold() != "openai":
         raise AIConfigurationError(
-            "OpenAIProvider requires AI provider configuration "
-            "to be set to 'openai'."
+            "OpenAI provider requires the provider setting 'openai'."
         )
-
     api_key = resolve_provider_api_key(
         config,
         "openai",
         credential_store,
     )
-
-    return OpenAIProvider(
-        api_key=api_key,
-        model=config.model,
-        base_url=config.api_base_url,
-        timeout=config.request_timeout,
-    )
+    try:
+        return adapter_registry.build(config, api_key)
+    except (TypeError, ValueError) as exc:
+        raise AIConfigurationError(
+            f"Invalid OpenAI configuration: {exc}"
+        ) from exc
 
 
 def create_openai_compatible_provider(
     config_manager: ConfigurationManager,
     credential_store: CredentialStore,
-) -> OpenAICompatibleProvider:
-    """Create a third-party OpenAI-compatible provider."""
-    config = config_manager.config.ai
+    adapter_registry: ProviderAdapterRegistry,
+) -> AIProvider:
+    """Create a compatible API adapter through the shared registry."""
+    config = _validated_ai_config(config_manager.config.ai)
     provider_name = config.provider.strip().casefold()
-
     if provider_name == "openai":
         raise AIConfigurationError(
-            "Use the native OpenAI provider for OpenAI configuration."
+            "Use the native OpenAI adapter for OpenAI configuration."
         )
-
     api_key = resolve_provider_api_key(
         config,
         provider_name,
         credential_store,
     )
-
-    if not config.api_base_url:
-        raise AIConfigurationError(
-            f"API base URL is missing for provider '{provider_name}'. "
-            "Configure SEVEN_AI__API_BASE_URL in .env."
-        )
-
     try:
-        return OpenAICompatibleProvider(
-            api_key=api_key,
-            provider_name=provider_name,
-            base_url=config.api_base_url,
-            model=config.model,
-            timeout=config.request_timeout,
-        )
+        return adapter_registry.build(config, api_key)
     except (TypeError, ValueError) as exc:
         raise AIConfigurationError(
             f"Invalid configuration for provider '{provider_name}': {exc}"
         ) from exc
 
 
-
 def create_local_runtime_factory() -> LocalRuntimeFactory:
     """Create the registry of supported local runtime builders."""
     factory = LocalRuntimeFactory()
     factory.register("ollama", OllamaRuntime)
+    factory.register("llama.cpp", LlamaCppRuntime)
     return factory
 
 
@@ -444,23 +439,26 @@ class SevenContainer(containers.DeclarativeContainer):
     )
 
     # AI Providers
+    provider_adapter_registry = providers.Singleton(
+        create_default_provider_adapter_registry,
+    )
+
     openai_provider = providers.Singleton(
         create_openai_provider,
-        config_manager,
-        credential_store,
+        config_manager=config_manager,
+        credential_store=credential_store,
+        adapter_registry=provider_adapter_registry,
     )
 
     openai_compatible_provider = providers.Singleton(
         create_openai_compatible_provider,
-        config_manager,
-        credential_store,
+        config_manager=config_manager,
+        credential_store=credential_store,
+        adapter_registry=provider_adapter_registry,
     )
 
     api_ai_provider = providers.Selector(
-        providers.Callable(
-            get_ai_provider_kind,
-            config_manager,
-        ),
+        providers.Callable(get_ai_provider_kind, config_manager),
         openai=openai_provider,
         openai_compatible=openai_compatible_provider,
     )
@@ -648,6 +646,7 @@ class SevenContainer(containers.DeclarativeContainer):
         request_factory=generation_request_factory,
         local_runtime_factory=local_runtime_factory,
         credential_store=credential_store,
+        provider_adapter_registry=provider_adapter_registry,
     )
 
     # Voice Providers

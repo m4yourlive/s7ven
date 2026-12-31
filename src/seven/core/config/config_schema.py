@@ -11,6 +11,7 @@ from pydantic import (
     SecretStr,
     field_validator,
 )
+from urllib.parse import urlsplit
 
 class StrictConfigModel(BaseModel):
     """Base model for Seven configuration."""
@@ -22,7 +23,7 @@ class StrictConfigModel(BaseModel):
 
 class AppIdentityConfig(StrictConfigModel):
     name: str = "Seven"
-    version: str = "0.2.0"
+    version: str = "0.3.0"
     environment: str = "development"
 
 class RuntimeConfig(StrictConfigModel):
@@ -36,6 +37,8 @@ class StorageConfig(StrictConfigModel):
     database_name: str = "seven.db"
 
 class AIConfig(StrictConfigModel):
+    """Configuration contract for local and cloud AI providers."""
+
     mode: Literal["api", "local"] = "api"
 
     # API provider configuration
@@ -48,8 +51,25 @@ class AIConfig(StrictConfigModel):
     local_runtime: str = "ollama"
     local_model: str = "llama3.2"
     local_model_path: Path | None = None
-    local_base_url: str | None = "http://localhost:11434"
+    local_base_url: str | None = Field(
+        default_factory=lambda data: (
+            "http://localhost:8080"
+            if data.get("local_runtime") == "llama.cpp"
+            else "http://localhost:11434"
+        )
+    )
     local_request_timeout: float = Field(default=120.0, gt=0)
+
+    # User preferences for assistant replies
+    personality_preset: Literal["default", "focused", "friendly", "analytical"] = "default"
+    assistant_name: str = Field(default="", max_length=40)
+    response_style: Literal["adaptive", "concise", "detailed"] = "adaptive"
+    custom_instructions: str = Field(default="", max_length=2000)
+
+    @field_validator("assistant_name", "custom_instructions")
+    @classmethod
+    def normalize_personality_text(cls, value: str) -> str:
+        return value.strip()
 
     # Shared generation configuration
     request_timeout: float = Field(default=60.0, gt=0)
@@ -79,18 +99,25 @@ class AIConfig(StrictConfigModel):
 
         return value.strip().lower()
 
-    @field_validator(
-        "provider",
-        "model",
-        "local_runtime",
-        "local_model",
-    )
+    @field_validator("provider", "local_runtime")
+    @classmethod
+    def normalize_provider_identifier(cls, value: str) -> str:
+        normalized = value.strip().lower()
+
+        if not normalized:
+            raise ValueError("Provider identifier cannot be empty.")
+
+        return normalized
+
+    @field_validator("model", "local_model")
     @classmethod
     def validate_non_empty(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("Value cannot be empty.")
+        normalized = value.strip()
 
-        return value.strip()
+        if not normalized:
+            raise ValueError("Model identifier cannot be empty.")
+
+        return normalized
 
     @field_validator("api_base_url", "local_base_url")
     @classmethod
@@ -103,8 +130,33 @@ class AIConfig(StrictConfigModel):
         if not normalized:
             raise ValueError("URL cannot be empty.")
 
-        return normalized
+        if any(character.isspace() for character in normalized):
+            raise ValueError("URL cannot contain whitespace.")
 
+        try:
+            parsed = urlsplit(normalized)
+
+            if parsed.scheme not in {"http", "https"}:
+                raise ValueError("URL must use HTTP or HTTPS.")
+
+            if not parsed.hostname:
+                raise ValueError("URL must contain a valid hostname.")
+
+            if parsed.username is not None or parsed.password is not None:
+                raise ValueError("URL cannot contain credentials.")
+
+            if parsed.query or parsed.fragment:
+                raise ValueError(
+                    "Base URL cannot contain a query or fragment."
+                )
+
+            if parsed.port is not None and parsed.port == 0:
+                raise ValueError("URL port must be greater than zero.")
+
+        except ValueError as exc:
+            raise ValueError(f"Invalid base URL: {exc}") from exc
+
+        return normalized
 
 class VoiceConfig(StrictConfigModel):
     """Configure voice interaction behavior."""

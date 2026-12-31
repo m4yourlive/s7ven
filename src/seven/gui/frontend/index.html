@@ -137,7 +137,7 @@
                     <span>SYSTEM INITIALIZING</span>
                 </div>
 
-                <span class="sidebar-version">S7VEN v0.2.0</span>
+                <span class="sidebar-version">S7VEN v0.3.0</span>
 
                 <span class="sidebar-eq" aria-hidden="true">
                     <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
@@ -280,7 +280,7 @@
                                 autocomplete="off"
                             ></textarea>
 
-                            <div class="composer-tools">
+                            <div class="composer-tools" hidden>
                                 <button type="button" class="composer-tool" aria-label="Attach file">
                                     <svg class="icon" aria-hidden="true"><use href="#icon-clip"/></svg>
                                 </button>
@@ -581,7 +581,7 @@
                         </p>
                     </div>
 
-                    <span class="settings-version">SYSTEM / 0.2.0</span>
+                    <span class="settings-version">SYSTEM / 0.3.0</span>
                 </div>
 
                 <div class="settings-layout">
@@ -680,10 +680,12 @@
                                         <p>Select your preferred AI environment.</p>
                                     </div>
 
-                                    <select id="ai-mode-setting" name="mode">
-                                        <option value="api">Cloud AI</option>
-                                        <option value="local">Local AI</option>
-                                    </select>
+                                    <div class="setting-control">
+                                        <select id="ai-mode-setting" name="mode">
+                                            <option value="api">Cloud AI</option>
+                                            <option value="local">Local AI</option>
+                                        </select>
+                                    </div>
                                 </div>
 
                                 <div class="setting-item" id="ai-provider-group">
@@ -692,10 +694,15 @@
                                         <p>Select your cloud AI provider.</p>
                                     </div>
 
-                                    <select id="ai-provider-setting" name="provider">
-                                        <option value="openai">OpenAI</option>
-                                        <option value="openai_compatible">OpenAI Compatible</option>
-                                    </select>
+                                    <div class="setting-control">
+                                        <select id="ai-provider-setting" name="provider">
+                                            <option value="openai">OpenAI</option>
+                                            <option value="gemini">Google Gemini</option>
+                                            <option value="grok">xAI Grok</option>
+                                            <option value="xai">xAI</option>
+                                            <option value="openai_compatible">OpenAI Compatible</option>
+                                        </select>
+                                    </div>
                                 </div>
 
                                 <div class="setting-item">
@@ -743,7 +750,7 @@
                                 <div class="setting-item">
                                     <div class="setting-info">
                                         <label for="ai-base-url-setting">API BASE URL / LOCAL ENDPOINT</label>
-                                        <p>Cloud API endpoint or local Ollama server address.</p>
+                                        <p>Optional cloud API endpoint or local runtime address.</p>
                                     </div>
 
                                     <div class="setting-control">
@@ -763,13 +770,15 @@
                                         <p>Stored securely in your system credential store.</p>
                                     </div>
 
-                                    <input
-                                        type="password"
-                                        id="ai-api-key-setting"
-                                        name="api_key"
-                                        placeholder="Enter a new API key"
-                                        autocomplete="off"
-                                    >
+                                    <div class="setting-control">
+                                        <input
+                                            type="password"
+                                            id="ai-api-key-setting"
+                                            name="api_key"
+                                            placeholder="Enter a new API key"
+                                            autocomplete="off"
+                                        >
+                                    </div>
                                 </div>
 
                                 <div class="setting-item" id="ai-runtime-group">
@@ -778,9 +787,73 @@
                                         <p>Runtime used to execute local models.</p>
                                     </div>
 
-                                    <select id="ai-runtime-setting" name="local_runtime">
-                                        <option value="ollama">Ollama</option>
-                                    </select>
+                                    <div class="setting-control">
+                                        <select id="ai-runtime-setting" name="local_runtime">
+                                            <option value="ollama">Ollama</option>
+                                            <option value="llama.cpp">llama.cpp</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="setting-item">
+                                    <div class="setting-info">
+                                        <label for="ai-personality-preset">PERSONALITY PRESET</label>
+                                    </div>
+                                    <div class="setting-control">
+                                        <select id="ai-personality-preset">
+                                            <option value="default">Default</option>
+                                            <option value="focused">Focused</option>
+                                            <option value="friendly">Friendly</option>
+                                            <option value="analytical">Analytical</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="setting-item">
+                                    <div class="setting-info">
+                                        <label for="ai-assistant-name">ASSISTANT DISPLAY NAME</label>
+                                    </div>
+                                    <div class="setting-control">
+                                        <input type="text" id="ai-assistant-name" maxlength="40" placeholder="S7VEN">
+                                    </div>
+                                </div>
+
+                                <div class="setting-item">
+                                    <div class="setting-info">
+                                        <label for="ai-response-style">RESPONSE STYLE</label>
+                                    </div>
+                                    <div class="setting-control">
+                                        <select id="ai-response-style">
+                                            <option value="adaptive">Adaptive</option>
+                                            <option value="concise">Concise</option>
+                                            <option value="detailed">Detailed</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="setting-item">
+                                    <div class="setting-info">
+                                        <label for="ai-custom-instructions">CUSTOM INSTRUCTIONS</label>
+                                        <p>Preferences for replies. Avoid entering private information.</p>
+                                    </div>
+                                    <div class="setting-control">
+                                        <textarea id="ai-custom-instructions" rows="3" maxlength="2000"></textarea>
+                                    </div>
+                                </div>
+
+                                <div class="setting-item">
+                                    <div class="setting-info">
+                                        <span class="setting-label">CONNECTION</span>
+                                        <p id="ai-connection-status" role="status"></p>
+                                        <p id="ai-model-capabilities" role="status" hidden></p>
+                                    </div>
+                                    <div class="setting-control">
+                                        <button type="button" id="ai-test-connection" class="secondary-button">
+                                            TEST CONNECTION
+                                        </button>
+                                        <button type="button" id="ai-delete-key" class="secondary-button" hidden>
+                                            REMOVE SAVED API KEY
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         </section>
@@ -864,7 +937,7 @@
                                         <span class="setting-label">VERSION</span>
                                         <p>Current application build.</p>
                                     </div>
-                                    <span class="setting-value">BUILD 0.2.0</span>
+                                    <span class="setting-value">BUILD 0.3.0</span>
                                 </div>
 
                                 <div class="setting-item">
@@ -966,7 +1039,7 @@
                         </p>
                     </div>
 
-                    <span class="memory-version">MEMORY / 0.2.0</span>
+                    <span class="memory-version">MEMORY / 0.3.0</span>
                 </div>
 
                 <!-- Memory Overview -->
@@ -1185,7 +1258,7 @@
                         </p>
                     </div>
 
-                    <span class="settings-version">S7VEN / 0.2.0</span>
+                    <span class="settings-version">S7VEN / 0.3.0</span>
                 </div>
 
                 <div class="settings-content">

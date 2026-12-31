@@ -1,6 +1,8 @@
 
 # -*- mode: python ; coding: utf-8 -*-
 
+import sys
+import tomllib
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules
@@ -8,6 +10,36 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = Path(SPECPATH).resolve()
 SRC = ROOT / "src"
+
+version_resource = None
+if sys.platform == "win32":
+    from PyInstaller.utils.win32.versioninfo import (
+        FixedFileInfo,
+        StringFileInfo,
+        StringStruct,
+        StringTable,
+        VarFileInfo,
+        VarStruct,
+        VSVersionInfo,
+    )
+
+    release = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    version = release["project"]["version"]
+    windows_version = (*map(int, version.split(".")), 0)
+    version_resource = VSVersionInfo(
+        ffi=FixedFileInfo(filevers=windows_version, prodvers=windows_version),
+        kids=[
+            StringFileInfo([
+                StringTable("040904B0", [
+                    StringStruct("FileDescription", "S7VEN"),
+                    StringStruct("FileVersion", version),
+                    StringStruct("ProductName", "S7VEN"),
+                    StringStruct("ProductVersion", version),
+                ]),
+            ]),
+            VarFileInfo([VarStruct("Translation", [1033, 1200])]),
+        ],
+    )
 
 datas = [
     (str(ROOT / "configs" / "app.yaml"), "configs"),
@@ -82,6 +114,9 @@ for package in packages:
     hiddenimports += package_hiddenimports
 
 hiddenimports += [
+    "seven.core.database.migrations.env",
+    "webview.platforms.qt",
+    "PySide6.QtWebEngineWidgets",
     "clr",
     "clr_loader",
     "clr_loader.netfx",
@@ -98,7 +133,6 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
-        "PySide6",
         "PySide2",
         "PyQt5",
         "PyQt6",
@@ -117,6 +151,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="S7VEN",
+    version=version_resource,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

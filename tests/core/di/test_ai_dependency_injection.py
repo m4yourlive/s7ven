@@ -210,6 +210,6 @@ def test_container_rejects_invalid_compatible_base_url(
 
     with pytest.raises(
         AIConfigurationError,
-        match="Invalid configuration",
+        match=r"AI configuration is invalid\.",
     ):
         container.ai_provider()

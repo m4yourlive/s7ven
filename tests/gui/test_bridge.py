@@ -1,5 +1,6 @@
 """Tests for the JavaScript-Python bridge."""
 
+from seven.core.config.config_schema import AppIdentityConfig
 from seven.gui.bridge import FrontendBridge
 from unittest.mock import Mock
 
@@ -10,7 +11,7 @@ def test_get_app_info() -> None:
 
     assert result == {
         "name": "S7VEN",
-        "version": "0.1.0",
+        "version": AppIdentityConfig().version,
         "status": "ready",
     }
 

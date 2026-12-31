@@ -2,9 +2,6 @@ name: Build S7VEN Windows
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - recovery/v020-on-origin
 
 permissions:
   contents: read
@@ -28,22 +25,32 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Install project and build dependencies
+      - name: Install locked build and test dependencies
+        run: uv sync --frozen --no-install-project
+
+      - name: Run provider and release smoke tests
+        env:
+          PYTHONPATH: src
         run: |
-          uv sync --frozen --no-dev
-          uv pip install --python .venv\Scripts\python.exe pyinstaller>=6.22.3
+          uv run --no-sync python -m pytest -q tests/core/ai/providers tests/core/ai/test_llama_cpp_runtime.py tests/gui/test_frontend_settings.py tests/gui/test_bridge.py tests/test_release_version.py
 
       - name: Verify voice model
         shell: pwsh
         run: |
-          $model = Get-Item "data/voice/models/en_US-lessac-medium.onnx"
-          if ($model.Length -lt 1000000) {
-            throw "Piper model is missing or is an LFS pointer."
+          $path = "data/voice/models/en_US-lessac-medium.onnx"
+          $pointer = git show "HEAD:$path"
+          $oid = $pointer | Select-String '^oid sha256:([a-f0-9]{64})$'
+          $size = $pointer | Select-String '^size (\d+)$'
+          $model = Get-Item $path
+          if (!$oid -or !$size -or $model.Length -ne [long]$size.Matches[0].Groups[1].Value -or
+              (Get-FileHash $path -Algorithm SHA256).Hash -ne $oid.Matches[0].Groups[1].Value) {
+            throw "Piper model does not match the committed Git LFS pointer."
           }
 
       - name: Build S7VEN
-        run: |
-          uv run pyinstaller --clean --noconfirm S7VEN.spec
+        env:
+          PYTHONPATH: src
+        run: uv run --no-sync pyinstaller --clean --noconfirm S7VEN.spec
 
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
@@ -57,16 +64,29 @@ jobs:
             throw "Inno Setup compilation failed."
           }
 
+      - name: Verify executable versions
+        shell: pwsh
+        run: |
+          $expected = [Version]'0.3.0.0'
+          foreach ($path in @("dist/S7VEN/S7VEN.exe", "installer/S7VEN-Setup.exe")) {
+            $info = (Get-Item $path).VersionInfo
+            $version = [Version]"$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)"
+            if ($version -ne $expected) { throw "Unexpected version in ${path}: $version" }
+          }
+
       - name: Generate SHA256
         shell: pwsh
         run: |
-          Get-FileHash installer/S7VEN-Setup.exe -Algorithm SHA256 |
-            Format-List
+          $hash = (Get-FileHash installer/S7VEN-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  S7VEN-Setup.exe" | Set-Content installer/S7VEN-Setup.exe.sha256 -Encoding ascii
+          Get-Content installer/S7VEN-Setup.exe.sha256
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: S7VEN-Windows-x64-v0.2.0
-          path: installer/S7VEN-Setup.exe
+          name: S7VEN-Windows-x64-v0.3.0
+          path: |
+            installer/S7VEN-Setup.exe
+            installer/S7VEN-Setup.exe.sha256
           if-no-files-found: error
           retention-days: 30

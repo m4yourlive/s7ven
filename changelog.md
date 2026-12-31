@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.3.0]
+
+### Added
+- Native Gemini and xAI Grok, custom OpenAI-compatible endpoints, and local llama.cpp support.
+- Model discovery, connection tests, and capability indicators in AI Configuration.
+- Personality presets, assistant aliases, response style, and custom instructions.
+- Credential replacement and removal through the system keyring.
+
+### Changed
+- Standardized AI Configuration control typography and spacing.
+- Added Windows build checks for the Piper asset and installer SHA-256.
+
 ## [0.1.0]
 
 ### Added

@@ -16,6 +16,11 @@ class AIProvider(ABC):
     _DEFAULT_CAPABILITIES = ProviderCapabilities()
 
     @property
+    def is_closed(self) -> bool:
+        """Return whether the provider has released its resources."""
+        return getattr(self, "_closed", False) is True
+
+    @property
     @abstractmethod
     def name(self) -> str:
         """Return the provider identifier."""
@@ -25,6 +30,10 @@ class AIProvider(ABC):
     def capabilities(self) -> ProviderCapabilities:
         """Return the capabilities supported by this provider."""
         return self._DEFAULT_CAPABILITIES
+
+    def capabilities_for_model(self, model: str) -> ProviderCapabilities:
+        """Return effective capabilities for a model on this adapter."""
+        return self.capabilities
 
     @abstractmethod
     async def generate(

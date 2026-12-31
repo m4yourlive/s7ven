@@ -1702,7 +1702,7 @@ a:focus-visible {
 }
 
 /* =========================================
-   S7VEN v0.2.0 — UNIFIED FRONTEND DESIGN
+   S7VEN v0.3.0 — UNIFIED FRONTEND DESIGN
    Visual layer only. Existing behavior and data hooks remain intact.
 ========================================= */
 
@@ -2347,6 +2347,10 @@ summary.panel-header {
     box-shadow: none;
 }
 
+.composer-tools[hidden] {
+    display: none;
+}
+
 .composer-tools {
     display: flex;
     gap: 4px;
@@ -2932,6 +2936,44 @@ input[type="checkbox"] {
     min-width: 0;
     min-height: 36px;
     padding: 7px 10px;
+    font-size: 12px;
+}
+
+@media (min-width: 561px) {
+    #ai-settings .setting-info {
+        flex: 1 1 0;
+    }
+
+    #ai-settings .setting-control {
+        flex: 0 0 min(54%, 340px);
+    }
+}
+
+#ai-settings .setting-control input,
+#ai-settings .setting-control select,
+#ai-settings .setting-control textarea {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    flex: 1 1 100%;
+    min-height: 36px;
+    padding: 7px 10px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 6px;
+    background: var(--color-surface);
+    color: var(--color-primary);
+    font: inherit;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+#ai-settings .setting-control textarea {
+    min-height: 80px;
+    resize: vertical;
+}
+
+#ai-settings .setting-control button {
+    font-family: inherit;
     font-size: 12px;
 }
 
@@ -3585,7 +3627,7 @@ input[type="checkbox"] {
 
 
 /* =========================================
-   v0.2.0 REVISION — CONVERSATIONS, NAV ICONS
+   v0.3.0 REVISION — CONVERSATIONS, NAV ICONS
 ========================================= */
 
 /* The SVG sprite uses outline paths; explicitly stroke them with currentColor. */

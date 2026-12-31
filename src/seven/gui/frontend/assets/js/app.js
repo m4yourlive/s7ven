@@ -563,6 +563,13 @@ let isAISettingsSaving = false;
 let aiSettingsLoaded = false;
 let activeAIMode = "api";
 
+const aiPersonalityFields = {
+    personality_preset: ["ai-personality-preset", "default"],
+    assistant_name: ["ai-assistant-name", ""],
+    response_style: ["ai-response-style", "adaptive"],
+    custom_instructions: ["ai-custom-instructions", ""],
+};
+
 function getAISettingsValues() {
     if (!aiSettingsDraft) {
         return null;
@@ -577,6 +584,9 @@ function getAISettingsValues() {
         local_base_url: aiSettingsDraft.local_base_url,
         local_runtime: aiRuntimeSetting?.value || "ollama",
         api_key: aiApiKeySetting?.value || "",
+        ...Object.fromEntries(Object.entries(aiPersonalityFields).map(([key, [id, fallback]]) =>
+            [key, document.getElementById(id)?.value.trim() || fallback]
+        )),
     };
 }
 
@@ -595,12 +605,14 @@ function hasUnsavedAISettings() {
         current.api_base_url !== savedAISettings.api_base_url ||
         current.local_base_url !== savedAISettings.local_base_url ||
         current.local_runtime !== savedAISettings.local_runtime ||
+        Object.keys(aiPersonalityFields).some((key) => current[key] !== savedAISettings[key]) ||
         Boolean(current.api_key)
     );
 }
 
 function updateAISettingsVisibility() {
     const isLocal = aiModeSetting?.value === "local";
+    const isOllama = isLocal && aiRuntimeSetting?.value === "ollama";
 
     if (aiProviderGroup) {
         aiProviderGroup.hidden = isLocal;
@@ -615,15 +627,15 @@ function updateAISettingsVisibility() {
     }
 
     if (aiDiscoverModelsButton) {
-        aiDiscoverModelsButton.hidden = !isLocal;
+        aiDiscoverModelsButton.hidden = !isOllama;
     }
 
-    if (aiDiscoveredModels && !isLocal) {
+    if (aiDiscoveredModels) {
         aiDiscoveredModels.hidden = true;
         aiDiscoveredModels.replaceChildren();
     }
 
-    if (!isLocal && aiDiscoveryStatus) {
+    if (aiDiscoveryStatus) {
         aiDiscoveryStatus.hidden = true;
         aiDiscoveryStatus.textContent = "";
     }
@@ -644,7 +656,7 @@ function updateAISettingsVisibility() {
             : aiSettingsDraft?.api_base_url || "";
 
         aiBaseUrlSetting.placeholder = isLocal
-            ? "http://localhost:11434"
+            ? (isOllama ? "http://localhost:11434" : "http://localhost:8080")
             : "https://api.example.com/v1";
     }
 }
@@ -690,6 +702,12 @@ function setAISettingsValues(settings) {
         local_runtime: settings.local_runtime || "ollama",
     };
 
+    for (const [key, [id, fallback]] of Object.entries(aiPersonalityFields)) {
+        const field = document.getElementById(id);
+        aiSettingsDraft[key] = settings[key] || fallback;
+        if (field) field.value = aiSettingsDraft[key];
+    }
+
     activeAIMode = aiSettingsDraft.mode;
 
     if (aiModeSetting) {
@@ -697,6 +715,11 @@ function setAISettingsValues(settings) {
     }
 
     if (aiProviderSetting) {
+        if (!Array.from(aiProviderSetting.options).some(
+            (option) => option.value === aiSettingsDraft.provider
+        )) {
+            aiProviderSetting.add(new Option(aiSettingsDraft.provider, aiSettingsDraft.provider));
+        }
         aiProviderSetting.value = aiSettingsDraft.provider;
     }
 
@@ -740,9 +763,12 @@ async function loadAISettings() {
 
         savedAISettings = {
             ...aiSettingsDraft,
+            api_key_configured: result.api_key_configured,
         };
 
         aiSettingsLoaded = true;
+        updateAISettingsButtons();
+        await loadModelCapabilities(api);
 
         return true;
 
@@ -782,6 +808,14 @@ async function saveAISettings() {
             new Error("Model identifier is required."),
             "Invalid AI settings."
         );
+        return false;
+    }
+
+    if (values.mode === "api" && !values.api_key &&
+        (values.provider !== savedAISettings.provider ||
+         values.api_base_url !== savedAISettings.api_base_url)) {
+        showError(new Error("Enter an API key for the new provider or endpoint."),
+                  "Invalid AI settings.");
         return false;
     }
 
@@ -848,7 +882,15 @@ async function discoverLocalModels() {
     aiDiscoveryStatus.textContent = "Discovering local models...";
 
     try {
-        const result = await api.discover_local_models();
+        const endpoint = aiSettingsDraft?.local_base_url;
+        const result = await api.discover_local_models({
+            local_runtime: aiRuntimeSetting?.value,
+            local_base_url: endpoint,
+        });
+        if (aiModeSetting?.value !== "local" || aiRuntimeSetting?.value !== "ollama" ||
+            aiSettingsDraft?.local_base_url !== endpoint) {
+            return;
+        }
 
         aiDiscoveredModels.replaceChildren();
         aiDiscoveredModels.hidden = true;
@@ -894,7 +936,103 @@ async function discoverLocalModels() {
     }
 }
 
+async function loadModelCapabilities(api) {
+    const status = document.getElementById("ai-model-capabilities");
+    if (!status || typeof api.get_model_capabilities !== "function") return;
+    status.textContent = "";
+    status.hidden = true;
+    const loadedSettings = savedAISettings;
+    try {
+        const result = await api.get_model_capabilities();
+        if (!result?.success || loadedSettings !== savedAISettings) return;
+        const capabilities = result.capabilities;
+        const labels = [
+            ["supports_streaming", "Streaming"],
+            ["supports_function_calling", "Tool calling"],
+            ["supports_vision", "Vision"],
+            ["supports_structured_output", "Structured output"],
+            ["supports_audio", "Audio"],
+            ["supports_embeddings", "Embeddings"],
+        ].filter(([flag]) => capabilities[flag]).map(([, label]) => label);
+        if (capabilities.context_window_tokens) {
+            labels.push(`${capabilities.context_window_tokens.toLocaleString()} context tokens`);
+        }
+        status.textContent = labels.join(" · ");
+        status.hidden = hasUnsavedAISettings() || !labels.length;
+    } catch {
+        status.hidden = true;
+    }
+}
+
+async function testAIConnection(event) {
+    const api = getBridgeAPI();
+    const status = document.getElementById("ai-connection-status");
+    const button = event.currentTarget;
+    if (!status) return;
+    if (!aiSettingsLoaded || typeof api?.test_ai_connection !== "function") {
+        status.textContent = "Connection testing is unavailable.";
+        return;
+    }
+    captureAISettingsDraft();
+    const values = getAISettingsValues();
+    if (values.mode === "api" && !values.api_key &&
+        (values.provider !== savedAISettings.provider ||
+         values.api_base_url !== savedAISettings.api_base_url)) {
+        status.textContent = "Enter an API key to test a different provider or endpoint.";
+        return;
+    }
+    button.disabled = true;
+    status.textContent = "Testing connection...";
+    try {
+        const result = await api.test_ai_connection(values);
+        const current = getAISettingsValues();
+        status.textContent = Object.keys(values).every((key) => current?.[key] === values[key])
+            ? (result?.success ? "Connection successful." : (result?.error || "Connection failed."))
+            : "Settings changed. Test the current settings again.";
+    } catch {
+        status.textContent = "Connection test could not be completed.";
+    } finally {
+        button.disabled = false;
+    }
+}
+
+async function deleteSavedAIKey(event) {
+    const button = event.currentTarget;
+    const api = getBridgeAPI();
+    const status = document.getElementById("ai-connection-status");
+    if (!status || !savedAISettings?.api_key_configured ||
+        isAISettingsSaving || hasUnsavedAISettings() ||
+        typeof api?.delete_ai_api_key !== "function") return;
+
+    if (!window.confirm("Remove the saved cloud API key from this device and switch to local AI?")) {
+        return;
+    }
+
+    isAISettingsSaving = true;
+    updateAISettingsButtons();
+    status.textContent = "Removing saved API key...";
+    try {
+        const result = await api.delete_ai_api_key();
+        if (!result?.success) {
+            status.textContent = result?.error || "Could not remove the saved API key.";
+            return;
+        }
+        await loadAISettings();
+        status.textContent = "Saved API key removed. Local AI selected.";
+    } catch {
+        status.textContent = "Could not complete credential removal.";
+    } finally {
+        isAISettingsSaving = false;
+        updateAISettingsButtons();
+    }
+}
+
 function initializeAISettingsInterface() {
+    document.getElementById("ai-delete-key")?.addEventListener("click", deleteSavedAIKey);
+    for (const [id] of Object.values(aiPersonalityFields)) {
+        document.getElementById(id)?.addEventListener("input", () => updateAISettingsButtons());
+    }
+    document.getElementById("ai-test-connection")?.addEventListener("click", testAIConnection);
     aiModeSetting?.addEventListener("change", () => {
         captureAISettingsDraft(activeAIMode);
         activeAIMode = aiModeSetting.value;
@@ -903,12 +1041,16 @@ function initializeAISettingsInterface() {
     });
 
     aiProviderSetting?.addEventListener("change", () => {
+        if (aiApiKeySetting) aiApiKeySetting.value = "";
+        if (aiBaseUrlSetting) aiBaseUrlSetting.value = "";
         captureAISettingsDraft();
         updateAISettingsButtons();
     });
 
     aiRuntimeSetting?.addEventListener("change", () => {
+        if (aiBaseUrlSetting) aiBaseUrlSetting.value = "";
         captureAISettingsDraft();
+        updateAISettingsVisibility();
         updateAISettingsButtons();
     });
 
@@ -960,6 +1102,13 @@ function initializeAISettingsInterface() {
 
 function updateAISettingsButtons(message = null) {
     const unsaved = hasUnsavedAISettings();
+    const deleteKey = document.getElementById("ai-delete-key");
+    if (deleteKey) {
+        deleteKey.hidden = !savedAISettings?.api_key_configured;
+        deleteKey.disabled = isAISettingsSaving || unsaved;
+    }
+    const capabilities = document.getElementById("ai-model-capabilities");
+    if (capabilities) capabilities.hidden = unsaved || !capabilities.textContent;
 
     if (aiSettingsSaveButton) {
         aiSettingsSaveButton.disabled = (

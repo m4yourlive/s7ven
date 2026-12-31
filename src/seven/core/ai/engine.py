@@ -14,6 +14,7 @@ from seven.core.ai.exceptions import (
     AIResponseError,
 )
 from seven.core.ai.interfaces import AIProvider
+from seven.core.ai.providers.capability_handler import CapabilityHandler
 from seven.core.ai.models import (
     GenerationRequest,
     GenerationResponse,
@@ -102,12 +103,7 @@ class AIEngine:
     @staticmethod
     def _is_provider_closed(provider: AIProvider) -> bool:
         """Check whether a provider has already been closed."""
-        is_closed = getattr(provider, "is_closed", False)
-
-        if isinstance(is_closed, bool) and is_closed:
-            return True
-
-        return getattr(provider, "_closed", False) is True
+        return provider.is_closed is True
 
     @staticmethod
     def _normalize_generation_error(
@@ -180,6 +176,10 @@ class AIEngine:
     def capabilities(self) -> ProviderCapabilities:
         """Return the active provider capabilities."""
         return self._provider.capabilities
+
+    def capabilities_for_model(self, model: str) -> ProviderCapabilities:
+        """Return capabilities for the model on the currently active provider."""
+        return self._provider.capabilities_for_model(model)
 
     @property
     def provider_registry(self) -> ProviderRegistry | None:
@@ -273,20 +273,29 @@ class AIEngine:
         if on_switch is not None and not callable(on_switch):
             raise TypeError("on_switch must be callable.")
 
-        if provider is self._provider:
+        if provider is self._provider and not self._switching:
+            if self._is_provider_closed(provider):
+                raise AIProviderUnavailableError("Cannot activate a closed provider.")
             if on_switch is not None:
                 on_switch()
-            return self._provider
-
-        previous_provider = self._provider
+            return provider
 
         await self._begin_switch()
+        previous_provider = self._provider
 
         registry = self._provider_registry
         previous_registered_provider: AIProvider | None = None
         registry_changed = False
 
         try:
+            if self._is_provider_closed(provider):
+                raise AIProviderUnavailableError("Cannot activate a closed provider.")
+
+            if provider is self._provider:
+                if on_switch is not None:
+                    on_switch()
+                return provider
+
             if registry is not None:
                 if registry.has_provider(provider.name):
                     registered_provider = registry.get(provider.name)
@@ -400,6 +409,10 @@ class AIEngine:
                     self._retry_policy.max_attempts + 1,
                 ):
                     try:
+                        capabilities = provider.capabilities_for_model(request.model)
+                        CapabilityHandler.validate_function_calling(
+                            request, capabilities, provider.name
+                        )
                         response = await provider.generate(request)
 
                         if not isinstance(response, GenerationResponse):
@@ -559,6 +572,11 @@ class AIEngine:
                     emitted_chunk = False
 
                     try:
+                        capabilities = provider.capabilities_for_model(request.model)
+                        CapabilityHandler.validate_streaming(capabilities, provider.name)
+                        CapabilityHandler.validate_function_calling(
+                            request, capabilities, provider.name
+                        )
                         async for chunk in provider.stream(request):
                             if not isinstance(chunk, str):
                                 raise AIResponseError(
@@ -763,6 +781,11 @@ class AIEngine:
                     emitted_output = False
 
                     try:
+                        capabilities = provider.capabilities_for_model(request.model)
+                        CapabilityHandler.validate_streaming(capabilities, provider.name)
+                        CapabilityHandler.validate_function_calling(
+                            request, capabilities, provider.name
+                        )
                         async for event in self._provider_stream_events(
                             provider,
                             request,

@@ -285,3 +285,23 @@ async def test_stream_ignores_empty_chunks(
 
     assert result == ["Seven!"]
     mock_stream.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_connection_error_traceback_excludes_sdk_response_body(provider):
+    import traceback
+    from unittest.mock import AsyncMock
+
+    import httpx
+    from openai import APIStatusError
+
+    from seven.core.ai.exceptions import AIAuthenticationError
+
+    response = httpx.Response(
+        403, request=httpx.Request("GET", "https://example.test/v1/models/demo")
+    )
+    sdk_error = APIStatusError("echoed-offline-secret", response=response, body=None)
+    provider._client.models.retrieve = AsyncMock(side_effect=sdk_error)
+    with pytest.raises(AIAuthenticationError) as failure:
+        await provider.validate_connection()
+    assert "echoed-offline-secret" not in "".join(traceback.format_exception(failure.value))

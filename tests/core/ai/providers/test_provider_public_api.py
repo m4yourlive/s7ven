@@ -7,11 +7,13 @@ from seven.core.ai.providers.openai_compatible_provider import (
 )
 from seven.core.ai.providers.openai_provider import OpenAIProvider
 from seven.core.ai.providers.registry import ProviderRegistry
+from seven.core.ai.providers.adapter_registry import ProviderAdapterRegistry
 
 
 def test_provider_package_exports_base_types() -> None:
     assert providers.AIProvider is AIProvider
     assert providers.ProviderRegistry is ProviderRegistry
+    assert providers.ProviderAdapterRegistry is ProviderAdapterRegistry
 
 
 def test_provider_package_exports_api_providers() -> None:
@@ -29,6 +31,8 @@ def test_provider_package_declares_public_exports() -> None:
         "OpenAICompatibleProvider",
         "OpenAIProvider",
         "ProviderRegistry",
+        "ProviderAdapterRegistry",
+        "create_default_provider_adapter_registry",
     ]
 
 
