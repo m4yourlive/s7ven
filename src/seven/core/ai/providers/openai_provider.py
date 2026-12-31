@@ -3,6 +3,7 @@
 
 import json
 import sys
+from dataclasses import replace
 from collections.abc import AsyncIterator
 from typing import Any, NoReturn
 
@@ -78,6 +79,11 @@ class OpenAIProvider(AIProvider):
                 "Capabilities must be a ProviderCapabilities instance."
             )
 
+        self._use_official_model_metadata = (
+            provider_name.strip().casefold() == "openai"
+            and base_url is None
+            and capabilities is None
+        )
         self._model = model.strip()
         self._provider_name = provider_name.strip().casefold()
 
@@ -111,6 +117,19 @@ class OpenAIProvider(AIProvider):
         """Return the capabilities configured for this provider."""
         return self._capabilities
 
+    def capabilities_for_model(self, model: str) -> ProviderCapabilities:
+        """Apply known model limits only to the official OpenAI adapter."""
+        if self._use_official_model_metadata:
+            if model in {"gpt-4o", "gpt-4o-mini"}:
+                return replace(self.capabilities, context_window_tokens=128_000)
+            if model == "gpt-3.5-turbo-0301":
+                return replace(
+                    self.capabilities,
+                    supports_function_calling=False,
+                    context_window_tokens=4_096,
+                )
+        return self.capabilities
+
     @property
     def _provider_label(self) -> str:
         """Return a readable provider name for error messages."""
@@ -126,7 +145,7 @@ class OpenAIProvider(AIProvider):
         """Convert messages into OpenAI-compatible format."""
         CapabilityHandler.validate_system_messages(
             request.messages,
-            self.capabilities,
+            self.capabilities_for_model(request.model),
             self._provider_label,
         )
 
@@ -181,7 +200,7 @@ class OpenAIProvider(AIProvider):
         options.update(
             CapabilityHandler.build_generation_options(
                 request,
-                self.capabilities,
+                self.capabilities_for_model(request.model),
                 max_tokens_key="max_tokens",
                 include_unset_max_tokens=True,
             )
@@ -190,7 +209,7 @@ class OpenAIProvider(AIProvider):
         options.update(
             CapabilityHandler.build_function_calling_options(
                 request,
-                self.capabilities,
+                self.capabilities_for_model(request.model),
                 self._provider_label,
             )
         )
@@ -496,7 +515,7 @@ class OpenAIProvider(AIProvider):
             )
 
         CapabilityHandler.validate_streaming(
-            self.capabilities,
+            self.capabilities_for_model(request.model),
             self._provider_label,
         )
 

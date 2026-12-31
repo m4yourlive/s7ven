@@ -31,6 +31,10 @@ class AIProvider(ABC):
         """Return the capabilities supported by this provider."""
         return self._DEFAULT_CAPABILITIES
 
+    def capabilities_for_model(self, model: str) -> ProviderCapabilities:
+        """Return effective capabilities for a model on this adapter."""
+        return self.capabilities
+
     @abstractmethod
     async def generate(
         self,

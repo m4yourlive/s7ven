@@ -98,6 +98,11 @@ class ProviderCapabilities:
     supports_frequency_penalty: bool = True
     supports_presence_penalty: bool = True
     supports_function_calling: bool = False
+    supports_vision: bool = False
+    supports_structured_output: bool = False
+    supports_audio: bool = False
+    supports_embeddings: bool = False
+    context_window_tokens: int | None = None
 
     def __post_init__(self) -> None:
         """Validate provider capability flags."""
@@ -111,9 +116,17 @@ class ProviderCapabilities:
             "supports_frequency_penalty",
             "supports_presence_penalty",
             "supports_function_calling",
+            "supports_vision",
+            "supports_structured_output",
+            "supports_audio",
+            "supports_embeddings",
         ):
             if not isinstance(getattr(self, field_name), bool):
                 raise TypeError(f"{field_name} must be a boolean.")
+
+        window = self.context_window_tokens
+        if window is not None and (type(window) is not int or window <= 0):
+            raise ValueError("Context window must be a positive token count.")
 
 
 @dataclass(frozen=True, slots=True)

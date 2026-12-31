@@ -14,6 +14,7 @@ from seven.core.ai.exceptions import (
     AIResponseError,
 )
 from seven.core.ai.interfaces import AIProvider
+from seven.core.ai.providers.capability_handler import CapabilityHandler
 from seven.core.ai.models import (
     GenerationRequest,
     GenerationResponse,
@@ -175,6 +176,10 @@ class AIEngine:
     def capabilities(self) -> ProviderCapabilities:
         """Return the active provider capabilities."""
         return self._provider.capabilities
+
+    def capabilities_for_model(self, model: str) -> ProviderCapabilities:
+        """Return capabilities for the model on the currently active provider."""
+        return self._provider.capabilities_for_model(model)
 
     @property
     def provider_registry(self) -> ProviderRegistry | None:
@@ -404,6 +409,10 @@ class AIEngine:
                     self._retry_policy.max_attempts + 1,
                 ):
                     try:
+                        capabilities = provider.capabilities_for_model(request.model)
+                        CapabilityHandler.validate_function_calling(
+                            request, capabilities, provider.name
+                        )
                         response = await provider.generate(request)
 
                         if not isinstance(response, GenerationResponse):
@@ -563,6 +572,11 @@ class AIEngine:
                     emitted_chunk = False
 
                     try:
+                        capabilities = provider.capabilities_for_model(request.model)
+                        CapabilityHandler.validate_streaming(capabilities, provider.name)
+                        CapabilityHandler.validate_function_calling(
+                            request, capabilities, provider.name
+                        )
                         async for chunk in provider.stream(request):
                             if not isinstance(chunk, str):
                                 raise AIResponseError(
@@ -767,6 +781,11 @@ class AIEngine:
                     emitted_output = False
 
                     try:
+                        capabilities = provider.capabilities_for_model(request.model)
+                        CapabilityHandler.validate_streaming(capabilities, provider.name)
+                        CapabilityHandler.validate_function_calling(
+                            request, capabilities, provider.name
+                        )
                         async for event in self._provider_stream_events(
                             provider,
                             request,

@@ -2347,6 +2347,10 @@ summary.panel-header {
     box-shadow: none;
 }
 
+.composer-tools[hidden] {
+    display: none;
+}
+
 .composer-tools {
     display: flex;
     gap: 4px;

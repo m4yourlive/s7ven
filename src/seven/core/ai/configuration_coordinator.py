@@ -138,6 +138,12 @@ class AIConfigurationCoordinator:
 
             return new_provider
 
+    def get_model_capabilities(self):
+        """Report capabilities for the active model after configuration commits."""
+        config = self._config_manager.config.ai
+        model = config.local_model if config.mode == "local" else config.model
+        return self._engine.capabilities_for_model(model)
+
     async def update_settings(
         self,
         updates: dict[str, Any],

@@ -44,6 +44,8 @@ from seven.gui.windows_startup import (
     is_startup_enabled,
 )
 
+from dataclasses import asdict
+
 from seven.core.ai.discovery.ollama_discovery import OllamaModelDiscovery
 
 from seven.core.ai.models import AIMessage, GenerationResponse, MessageRole
@@ -191,6 +193,21 @@ class FrontendBridge:
                 "success": False,
                 "error": "Failed to retrieve AI settings.",
             }
+
+    def get_model_capabilities(self) -> dict[str, Any]:
+        """Expose effective capabilities for the currently configured model."""
+        if self._ai_configuration_coordinator_provider is None:
+            return {"success": False, "error": "AI configuration is unavailable."}
+
+        try:
+            coordinator = self._ai_configuration_coordinator_provider()
+            return {
+                "success": True,
+                "capabilities": asdict(coordinator.get_model_capabilities()),
+            }
+        except Exception:
+            logger.exception("Failed to retrieve model capabilities.")
+            return {"success": False, "error": "Model capabilities are unavailable."}
 
     def save_ai_settings(
         self,
