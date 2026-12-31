@@ -563,6 +563,13 @@ let isAISettingsSaving = false;
 let aiSettingsLoaded = false;
 let activeAIMode = "api";
 
+const aiPersonalityFields = {
+    personality_preset: ["ai-personality-preset", "default"],
+    assistant_name: ["ai-assistant-name", ""],
+    response_style: ["ai-response-style", "adaptive"],
+    custom_instructions: ["ai-custom-instructions", ""],
+};
+
 function getAISettingsValues() {
     if (!aiSettingsDraft) {
         return null;
@@ -577,6 +584,9 @@ function getAISettingsValues() {
         local_base_url: aiSettingsDraft.local_base_url,
         local_runtime: aiRuntimeSetting?.value || "ollama",
         api_key: aiApiKeySetting?.value || "",
+        ...Object.fromEntries(Object.entries(aiPersonalityFields).map(([key, [id, fallback]]) =>
+            [key, document.getElementById(id)?.value.trim() || fallback]
+        )),
     };
 }
 
@@ -595,6 +605,7 @@ function hasUnsavedAISettings() {
         current.api_base_url !== savedAISettings.api_base_url ||
         current.local_base_url !== savedAISettings.local_base_url ||
         current.local_runtime !== savedAISettings.local_runtime ||
+        Object.keys(aiPersonalityFields).some((key) => current[key] !== savedAISettings[key]) ||
         Boolean(current.api_key)
     );
 }
@@ -690,6 +701,12 @@ function setAISettingsValues(settings) {
         local_base_url: settings.local_base_url || null,
         local_runtime: settings.local_runtime || "ollama",
     };
+
+    for (const [key, [id, fallback]] of Object.entries(aiPersonalityFields)) {
+        const field = document.getElementById(id);
+        aiSettingsDraft[key] = settings[key] || fallback;
+        if (field) field.value = aiSettingsDraft[key];
+    }
 
     activeAIMode = aiSettingsDraft.mode;
 
@@ -980,6 +997,9 @@ async function testAIConnection(event) {
 }
 
 function initializeAISettingsInterface() {
+    for (const [id] of Object.values(aiPersonalityFields)) {
+        document.getElementById(id)?.addEventListener("input", () => updateAISettingsButtons());
+    }
     document.getElementById("ai-test-connection")?.addEventListener("click", testAIConnection);
     aiModeSetting?.addEventListener("change", () => {
         captureAISettingsDraft(activeAIMode);

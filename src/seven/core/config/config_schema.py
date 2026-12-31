@@ -60,6 +60,17 @@ class AIConfig(StrictConfigModel):
     )
     local_request_timeout: float = Field(default=120.0, gt=0)
 
+    # User preferences for assistant replies
+    personality_preset: Literal["default", "focused", "friendly", "analytical"] = "default"
+    assistant_name: str = Field(default="", max_length=40)
+    response_style: Literal["adaptive", "concise", "detailed"] = "adaptive"
+    custom_instructions: str = Field(default="", max_length=2000)
+
+    @field_validator("assistant_name", "custom_instructions")
+    @classmethod
+    def normalize_personality_text(cls, value: str) -> str:
+        return value.strip()
+
     # Shared generation configuration
     request_timeout: float = Field(default=60.0, gt=0)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)

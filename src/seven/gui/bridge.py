@@ -186,6 +186,10 @@ class FrontendBridge:
                 "api_base_url": config.api_base_url,
                 "local_base_url": config.local_base_url,
                 "local_runtime": config.local_runtime,
+                "personality_preset": config.personality_preset,
+                "assistant_name": config.assistant_name,
+                "response_style": config.response_style,
+                "custom_instructions": config.custom_instructions,
                 "api_key_configured": api_key_configured,
             }
 

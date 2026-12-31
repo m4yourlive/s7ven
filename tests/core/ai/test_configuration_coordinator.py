@@ -524,3 +524,55 @@ async def test_new_key_replaces_legacy_yaml_key(coordinator_components, monkeypa
         assert parts["config_manager"].prepare_reload().config.ai.api_key is None
     finally:
         await parts["engine"].close()
+
+
+@pytest.mark.asyncio
+async def test_personality_persists_and_applies_to_conversation_requests(coordinator_components):
+    from seven.core.ai.models import AIMessage, MessageRole
+    from seven.core.ai.prompts import SEVEN_SYSTEM_PROMPT
+    from seven.gui.bridge import FrontendBridge
+
+    parts = coordinator_components
+    coordinator = parts["coordinator"]
+    factory = parts["request_factory"]
+    messages = (AIMessage(role=MessageRole.USER, content="Explain the plan."),)
+    preferences = {
+        "personality_preset": "analytical",
+        "assistant_name": "  Atlas  ",
+        "response_style": "concise",
+        "custom_instructions": "Prefer metric units.",
+    }
+    try:
+        assert factory.build(messages).messages[0].content == SEVEN_SYSTEM_PROMPT.content
+        await coordinator.update_settings(preferences)
+        config = parts["config_manager"].prepare_reload().config.ai
+        assert config.assistant_name == "Atlas"
+        assert config.personality_preset == "analytical"
+        assert config.response_style == "concise"
+        assert config.custom_instructions == "Prefer metric units."
+        bridge = FrontendBridge(config_manager_provider=lambda: parts["config_manager"])
+        assert bridge.get_ai_settings()["custom_instructions"] == "Prefer metric units."
+
+        request = factory.build(messages)
+        prompt = request.messages[0].content
+        assert prompt.startswith(SEVEN_SYSTEM_PROMPT.content)
+        assert "tool approval requirements take precedence" in prompt
+        assert "distinguish evidence from inference" in prompt
+        assert "Keep replies brief" in prompt
+        assert '"display_name": "Atlas"' in prompt
+        assert "Prefer metric units." in prompt
+        assert request.messages[1:] == messages
+
+        with pytest.raises(AIConfigurationError):
+            await coordinator.update_settings({"custom_instructions": "x" * 2001})
+        assert factory.build(messages).messages[0].content == prompt
+
+        await coordinator.update_settings({
+            "personality_preset": "default",
+            "assistant_name": "",
+            "response_style": "adaptive",
+            "custom_instructions": "",
+        })
+        assert factory.build(messages).messages[0].content == SEVEN_SYSTEM_PROMPT.content
+    finally:
+        await parts["engine"].close()

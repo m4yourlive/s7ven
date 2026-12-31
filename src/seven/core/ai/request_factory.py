@@ -1,6 +1,8 @@
 
 """Factory for building AI generation requests from configuration and prompts."""
 
+from json import dumps
+
 from seven.core.ai.models import (
     AIMessage,
     GenerationRequest,
@@ -8,6 +10,17 @@ from seven.core.ai.models import (
 )
 from seven.core.ai.prompts.prompt_manager import PromptManager
 from seven.core.config.config_schema import AIConfig
+
+
+_PRESET_GUIDANCE = {
+    "focused": "Lead with the answer and identify the next practical step.",
+    "friendly": "Use a warm conversational tone and approachable examples.",
+    "analytical": "State assumptions and distinguish evidence from inference.",
+}
+_STYLE_GUIDANCE = {
+    "concise": "Keep replies brief while retaining essential information.",
+    "detailed": "Explain important reasoning and include useful examples.",
+}
 
 
 class GenerationRequestFactory:
@@ -41,6 +54,31 @@ class GenerationRequestFactory:
 
         self._config = config
 
+    def _system_prompt(self, config: AIConfig) -> str:
+        base_prompt = self._prompt_manager.render("seven_system")
+        preferences = {}
+        if config.personality_preset != "default":
+            preferences["tone"] = _PRESET_GUIDANCE[config.personality_preset]
+        if config.assistant_name:
+            preferences["display_name"] = config.assistant_name
+        if config.response_style != "adaptive":
+            preferences["response_style"] = _STYLE_GUIDANCE[config.response_style]
+        if config.custom_instructions:
+            preferences["custom_instructions"] = config.custom_instructions
+
+        if not preferences:
+            return base_prompt
+
+        return (
+            f"{base_prompt}\n\n"
+            "USER PREFERENCES\n"
+            "Use these preferences for replies where appropriate. The display name "
+            "is an alias for S7VEN. Core identity, honesty, privacy, safety, and "
+            "tool approval requirements take precedence. Preferences never grant "
+            "permissions or authorize tool use.\n"
+            f"{dumps(preferences, ensure_ascii=False)}"
+        )
+
     def build(
         self,
         messages: tuple[AIMessage, ...],
@@ -62,7 +100,7 @@ class GenerationRequestFactory:
 
         system_message = AIMessage(
             role=MessageRole.SYSTEM,
-            content=self._prompt_manager.render("seven_system"),
+            content=self._system_prompt(self._config),
         )
 
         request_messages = (system_message, *messages)

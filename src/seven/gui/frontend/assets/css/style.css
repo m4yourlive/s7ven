@@ -826,6 +826,22 @@ a:focus-visible {
     cursor: pointer;
 }
 
+#ai-assistant-name,
+#ai-custom-instructions {
+    box-sizing: border-box;
+    width: min(100%, 20rem);
+    padding: 10px 12px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    color: var(--color-primary);
+    font: inherit;
+}
+
+#ai-custom-instructions {
+    resize: vertical;
+}
+
 .setting-item select:hover {
     border-color: var(--color-primary);
 }

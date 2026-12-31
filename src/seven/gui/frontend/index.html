@@ -787,6 +787,38 @@
                                     </select>
                                 </div>
                                 <div class="setting-item">
+                                    <label for="ai-personality-preset">PERSONALITY PRESET</label>
+                                    <select id="ai-personality-preset">
+                                        <option value="default">Default</option>
+                                        <option value="focused">Focused</option>
+                                        <option value="friendly">Friendly</option>
+                                        <option value="analytical">Analytical</option>
+                                    </select>
+                                </div>
+
+                                <div class="setting-item">
+                                    <label for="ai-assistant-name">ASSISTANT DISPLAY NAME</label>
+                                    <input type="text" id="ai-assistant-name" maxlength="40" placeholder="S7VEN">
+                                </div>
+
+                                <div class="setting-item">
+                                    <label for="ai-response-style">RESPONSE STYLE</label>
+                                    <select id="ai-response-style">
+                                        <option value="adaptive">Adaptive</option>
+                                        <option value="concise">Concise</option>
+                                        <option value="detailed">Detailed</option>
+                                    </select>
+                                </div>
+
+                                <div class="setting-item">
+                                    <div class="setting-info">
+                                        <label for="ai-custom-instructions">CUSTOM INSTRUCTIONS</label>
+                                        <p>Preferences for replies. Avoid entering private information.</p>
+                                    </div>
+                                    <textarea id="ai-custom-instructions" rows="3" maxlength="2000"></textarea>
+                                </div>
+
+                                <div class="setting-item">
                                     <div class="setting-info">
                                         <button type="button" id="ai-test-connection" class="secondary-button">
                                             TEST CONNECTION
