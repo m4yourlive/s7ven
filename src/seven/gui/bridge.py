@@ -47,6 +47,8 @@ from seven.gui.windows_startup import (
 from dataclasses import asdict
 
 from seven.core.ai.discovery.ollama_discovery import OllamaModelDiscovery
+from seven.core.ai.exceptions import AIAuthenticationError, AIRateLimitError
+from seven.core.config.config_schema import AIConfig
 
 from seven.core.ai.models import AIMessage, GenerationResponse, MessageRole
 
@@ -269,7 +271,28 @@ class FrontendBridge:
                 "error": "Failed to save AI settings.",
             }
 
-    def discover_local_models(self) -> dict[str, Any]:
+    def test_ai_connection(self, settings: Mapping[str, Any]) -> dict[str, Any]:
+        """Test the form values without saving them."""
+        if not isinstance(settings, Mapping) or self._ai_configuration_coordinator_provider is None:
+            return {"success": False, "error": "Connection testing is unavailable."}
+
+        updates = dict(settings)
+        api_key = updates.pop("api_key", None)
+        try:
+            coordinator = self._ai_configuration_coordinator_provider()
+            self._run_async(coordinator.test_connection(updates, api_key=api_key))
+            return {"success": True}
+        except AIAuthenticationError:
+            error = "Authentication failed. Check the API key."
+        except AIRateLimitError:
+            error = "Rate limit reached. Try again later."
+        except Exception:
+            error = "Connection failed. Check the endpoint, model, API key, or local server."
+        return {"success": False, "error": error}
+
+    def discover_local_models(
+        self, settings: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Discover locally installed AI models."""
         if self._config_manager_provider is None:
             return {
@@ -286,6 +309,13 @@ class FrontendBridge:
         try:
             config = self._config_manager_provider().config.ai
 
+            if settings is not None:
+                config = AIConfig.model_validate({
+                    "mode": "local",
+                    "local_runtime": settings.get("local_runtime", config.local_runtime),
+                    "local_base_url": settings.get("local_base_url"),
+                })
+
             if config.local_runtime != "ollama":
                 return {
                     "success": False,
@@ -293,7 +323,7 @@ class FrontendBridge:
                 }
 
             discovery = self._ollama_model_discovery_provider(
-                base_url=config.local_base_url,
+                base_url=config.local_base_url or "http://localhost:11434",
                 timeout=10.0,
             )
 

@@ -694,6 +694,9 @@
 
                                     <select id="ai-provider-setting" name="provider">
                                         <option value="openai">OpenAI</option>
+                                        <option value="gemini">Google Gemini</option>
+                                        <option value="grok">xAI Grok</option>
+                                        <option value="xai">xAI</option>
                                         <option value="openai_compatible">OpenAI Compatible</option>
                                     </select>
                                 </div>
@@ -780,7 +783,17 @@
 
                                     <select id="ai-runtime-setting" name="local_runtime">
                                         <option value="ollama">Ollama</option>
+                                        <option value="llama.cpp">llama.cpp</option>
                                     </select>
+                                </div>
+                                <div class="setting-item">
+                                    <div class="setting-info">
+                                        <button type="button" id="ai-test-connection" class="secondary-button">
+                                            TEST CONNECTION
+                                        </button>
+                                        <p id="ai-connection-status" role="status"></p>
+                                        <p id="ai-model-capabilities" role="status" hidden></p>
+                                    </div>
                                 </div>
                             </div>
                         </section>

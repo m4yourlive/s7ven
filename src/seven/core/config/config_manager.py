@@ -167,6 +167,8 @@ class ConfigurationManager:
     def save_ai_configuration(
         self,
         updates: dict[str, Any],
+        *,
+        remove_legacy_api_key: bool = False,
     ) -> None:
         """Atomically persist non-secret AI configuration values."""
         if not isinstance(updates, dict):
@@ -185,6 +187,8 @@ class ConfigurationManager:
             data["ai"] = ai_data
 
         ai_data.update(deepcopy(updates))
+        if remove_legacy_api_key:
+            ai_data.pop("api_key", None)
 
         temporary_path = self.config_path.with_name(
             f".{self.config_path.name}.tmp"

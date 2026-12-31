@@ -8,6 +8,7 @@ from copy import deepcopy
 from typing import Any
 
 
+from seven.core.ai.discovery.ollama_discovery import OllamaModelDiscovery
 from seven.core.ai.engine import AIEngine
 from seven.core.ai.exceptions import AIConfigurationError
 from seven.core.ai.interfaces import AIProvider
@@ -144,6 +145,54 @@ class AIConfigurationCoordinator:
         model = config.local_model if config.mode == "local" else config.model
         return self._engine.capabilities_for_model(model)
 
+    async def test_connection(
+        self, updates: dict[str, Any], api_key: str | None = None
+    ) -> None:
+        """Probe draft settings without writing credentials or changing providers."""
+        config = AIConfig.model_validate(
+            self._config_manager.validate_ai_updates(updates)
+        )
+        if config.mode == "local" and config.local_runtime == "ollama":
+            discovery = OllamaModelDiscovery(
+                base_url=config.local_base_url or "http://localhost:11434",
+                timeout=min(config.local_request_timeout, 10),
+            )
+            result = await discovery.check_health()
+            if result.status != "available":
+                raise AIConfigurationError(
+                    "Ollama is unavailable. Check the local endpoint and server."
+                )
+            return
+
+        if config.mode == "local":
+            runtime = self._local_runtime_factory.create_runtime(config)
+            try:
+                probe = getattr(runtime, "validate_connection", None)
+                if probe is None:
+                    raise AIConfigurationError("This runtime does not support connection testing.")
+                await probe()
+            finally:
+                await runtime.close()
+            return
+
+        saved = self._config_manager.config.ai
+        if api_key:
+            key = api_key.strip()
+        elif config.provider != saved.provider or config.api_base_url != saved.api_base_url:
+            raise AIConfigurationError(
+                "Enter an API key to test a different provider or endpoint."
+            )
+        else:
+            key = self._resolve_api_key(saved, saved.provider)
+        provider = self._provider_adapter_registry.build(config, key)
+        try:
+            probe = getattr(provider, "validate_connection", None)
+            if probe is None:
+                raise AIConfigurationError("This provider does not support connection testing.")
+            await probe()
+        finally:
+            await provider.close()
+
     async def update_settings(
         self,
         updates: dict[str, Any],
@@ -212,6 +261,8 @@ class AIConfigurationCoordinator:
             previous_yaml = None
 
             try:
+                if key_changed:
+                    ai_config = ai_config.model_copy(update={"api_key": None})
                 new_provider = self._build_provider(ai_config)
                 self._engine._validate_provider(new_provider)
 
@@ -222,7 +273,7 @@ class AIConfigurationCoordinator:
                 )
 
                 self._config_manager.save_ai_configuration(
-                    normalized_updates
+                    normalized_updates, remove_legacy_api_key=key_changed
                 )
 
                 candidate = self._config_manager.prepare_reload()

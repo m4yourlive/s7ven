@@ -478,3 +478,49 @@ async def test_failed_update_settings_rolls_back_yaml_and_credentials(
     assert components["engine"].provider is original_provider
     assert config_manager.config is original_config
     assert components["request_factory"].config is original_request_config
+
+
+@pytest.mark.asyncio
+async def test_connection_uses_draft_without_persisting(coordinator_components, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    parts = coordinator_components
+    coordinator = parts["coordinator"]
+    old_yaml = parts["config_path"].read_bytes()
+    probe = Mock(validate_connection=AsyncMock(), close=AsyncMock())
+    build = Mock(return_value=probe)
+    monkeypatch.setattr(coordinator._provider_adapter_registry, "build", build)
+    try:
+        await coordinator.test_connection({"provider": "gemini", "model": "demo"}, "draft-key")
+        config, key = build.call_args.args
+        assert (config.provider, config.model, key) == ("gemini", "demo", "draft-key")
+        probe.validate_connection.assert_awaited_once()
+        probe.close.assert_awaited_once()
+        assert parts["config_path"].read_bytes() == old_yaml
+        assert parts["engine"].provider is parts["initial_provider"]
+        with pytest.raises(AIConfigurationError, match="Enter an API key"):
+            await coordinator.test_connection({"api_base_url": "https://example.test/v1"})
+        build.assert_called_once()
+    finally:
+        await parts["engine"].close()
+
+
+@pytest.mark.asyncio
+async def test_new_key_replaces_legacy_yaml_key(coordinator_components, monkeypatch):
+    from unittest.mock import Mock
+
+    parts = coordinator_components
+    coordinator = parts["coordinator"]
+    keys = {}
+    store = Mock()
+    store.get_api_key.side_effect = keys.get
+    store.set_api_key.side_effect = keys.__setitem__
+    monkeypatch.setattr(coordinator, "_credential_store", store)
+    try:
+        provider = await coordinator.update_settings({"provider": "gemini"}, "new-offline-key")
+        assert provider.name == "gemini"
+        assert keys == {"gemini": "new-offline-key"}
+        assert "api_key" not in parts["config_path"].read_text()
+        assert parts["config_manager"].prepare_reload().config.ai.api_key is None
+    finally:
+        await parts["engine"].close()
