@@ -7,15 +7,14 @@ import asyncio
 from copy import deepcopy
 from typing import Any
 
-import yaml
 
 from seven.core.ai.engine import AIEngine
 from seven.core.ai.exceptions import AIConfigurationError
 from seven.core.ai.interfaces import AIProvider
-from seven.core.ai.providers.openai_compatible_provider import (
-    OpenAICompatibleProvider,
+from seven.core.ai.providers.adapter_registry import (
+    ProviderAdapterRegistry,
+    create_default_provider_adapter_registry,
 )
-from seven.core.ai.providers.openai_provider import OpenAIProvider
 from seven.core.ai.request_factory import GenerationRequestFactory
 from seven.core.ai.runtimes import LocalRuntimeFactory
 from seven.core.config.config_manager import ConfigurationManager
@@ -33,6 +32,7 @@ class AIConfigurationCoordinator:
         request_factory: GenerationRequestFactory,
         local_runtime_factory: LocalRuntimeFactory,
         credential_store: CredentialStore | None = None,
+        provider_adapter_registry: ProviderAdapterRegistry | None = None,
     ) -> None:
         if not isinstance(config_manager, ConfigurationManager):
             raise TypeError(
@@ -55,12 +55,23 @@ class AIConfigurationCoordinator:
             raise TypeError(
                 "credential_store must be a CredentialStore."
             )
+        if provider_adapter_registry is not None and not isinstance(
+            provider_adapter_registry,
+            ProviderAdapterRegistry,
+        ):
+            raise TypeError(
+                "provider_adapter_registry must be a ProviderAdapterRegistry."
+            )
 
         self._config_manager = config_manager
         self._engine = engine
         self._request_factory = request_factory
         self._local_runtime_factory = local_runtime_factory
         self._credential_store = credential_store
+        self._provider_adapter_registry = (
+            provider_adapter_registry
+            or create_default_provider_adapter_registry()
+        )
         self._lock = asyncio.Lock()
 
     @property
@@ -326,35 +337,9 @@ class AIConfigurationCoordinator:
         provider_name = config.provider.strip().casefold()
         api_key = self._resolve_api_key(config, provider_name)
 
-        if provider_name == "openai":
-            try:
-                return OpenAIProvider(
-                    api_key=api_key,
-                    model=config.model,
-                    base_url=config.api_base_url,
-                    timeout=config.request_timeout,
-                )
-            except (TypeError, ValueError) as exc:
-                raise AIConfigurationError(
-                    f"Invalid OpenAI configuration: {exc}"
-                ) from exc
-
-        if not config.api_base_url:
-            raise AIConfigurationError(
-                f"API base URL is missing for provider "
-                f"'{provider_name}'."
-            )
-
         try:
-            return OpenAICompatibleProvider(
-                api_key=api_key,
-                provider_name=provider_name,
-                base_url=config.api_base_url,
-                model=config.model,
-                timeout=config.request_timeout,
-            )
+            return self._provider_adapter_registry.build(config, api_key)
         except (TypeError, ValueError) as exc:
             raise AIConfigurationError(
-                f"Invalid configuration for provider "
-                f"'{provider_name}': {exc}"
+                f"Invalid configuration for provider '{provider_name}': {exc}"
             ) from exc
