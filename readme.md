@@ -12,21 +12,22 @@
 <a href="https://x.com/s7venai">
   <img src="https://img.shields.io/badge/X-Follow-141414?style=for-the-badge&logo=x&logoColor=white" alt="Follow on X">
 </a>
+<a href="https://github.com/m4yourlive/s7ven/releases/latest">
+  <img src="https://img.shields.io/badge/Version-v0.2.0-FF2D2D?style=for-the-badge" alt="S7VEN v0.2.0">
+</a>
 <a href="https://s7ven-nine.vercel.app/index.html">
   <img src="https://img.shields.io/badge/Website-Visit-FF2D2D?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Visit website">
 </a>
+
 <br><br>
 
 <br>
 
-
-
-
-
-
 <a href="https://github.com/m4yourlive/s7ven/stargazers"> <img src="https://img.shields.io/github/stars/m4yourlive/s7ven?style=flat-square&color=FF2D2D" alt="GitHub Stars"> </a> <a href="https://github.com/m4yourlive/s7ven/network/members"> <img src="https://img.shields.io/github/forks/m4yourlive/s7ven?style=flat-square&color=141414" alt="GitHub Forks"> </a> <a href="https://github.com/m4yourlive/s7ven/issues"> <img src="https://img.shields.io/github/issues/m4yourlive/s7ven?style=flat-square&color=141414" alt="GitHub Issues"> </a>
 
 <br>
+CA:
+<code>5YDtUQtLoZjq1WJ9K8j5s7DKJ2sfacaE3aFjuTryNv1D</code>
 
 [Features](#features) · [Installation](#installation) · [Configuration](#ai-provider-setup) · [Roadmap](#roadmap)
 
@@ -50,6 +51,7 @@ The project is currently in its early development stage. Version 0.3.0 expands p
 - **Multiple AI Providers** — Supports OpenAI, Gemini, xAI Grok, compatible cloud endpoints, Ollama, and llama.cpp.
 - **Conversation History** — Keep and manage previous conversations.
 - **Memory System** — Store and manage information used to provide conversational context.
+- **Personalization** — Customize the AI experience.
 - **Voice Interaction** — Optional local speech-to-text and text-to-speech support.
 - **Desktop Integration** — Windows desktop application with system tray support.
 - **AI-powered Tools** — Includes filesystem, scheduling, background task, and workflow capabilities.
