@@ -996,7 +996,39 @@ async function testAIConnection(event) {
     }
 }
 
+async function deleteSavedAIKey(event) {
+    const button = event.currentTarget;
+    const api = getBridgeAPI();
+    const status = document.getElementById("ai-connection-status");
+    if (!status || !savedAISettings?.api_key_configured ||
+        isAISettingsSaving || hasUnsavedAISettings() ||
+        typeof api?.delete_ai_api_key !== "function") return;
+
+    if (!window.confirm("Remove the saved cloud API key from this device and switch to local AI?")) {
+        return;
+    }
+
+    isAISettingsSaving = true;
+    updateAISettingsButtons();
+    status.textContent = "Removing saved API key...";
+    try {
+        const result = await api.delete_ai_api_key();
+        if (!result?.success) {
+            status.textContent = result?.error || "Could not remove the saved API key.";
+            return;
+        }
+        await loadAISettings();
+        status.textContent = "Saved API key removed. Local AI selected.";
+    } catch {
+        status.textContent = "Could not complete credential removal.";
+    } finally {
+        isAISettingsSaving = false;
+        updateAISettingsButtons();
+    }
+}
+
 function initializeAISettingsInterface() {
+    document.getElementById("ai-delete-key")?.addEventListener("click", deleteSavedAIKey);
     for (const [id] of Object.values(aiPersonalityFields)) {
         document.getElementById(id)?.addEventListener("input", () => updateAISettingsButtons());
     }
@@ -1070,6 +1102,11 @@ function initializeAISettingsInterface() {
 
 function updateAISettingsButtons(message = null) {
     const unsaved = hasUnsavedAISettings();
+    const deleteKey = document.getElementById("ai-delete-key");
+    if (deleteKey) {
+        deleteKey.hidden = !savedAISettings?.api_key_configured;
+        deleteKey.disabled = isAISettingsSaving || unsaved;
+    }
     const capabilities = document.getElementById("ai-model-capabilities");
     if (capabilities) capabilities.hidden = unsaved || !capabilities.textContent;
 

@@ -376,39 +376,39 @@ class OpenAIProvider(AIProvider):
             raise AIAuthenticationError(
                 f"{message_prefix} authentication failed "
                 f"(HTTP {status_code})."
-            )
+            ) from None
 
         if status_code == 404:
             raise AIConfigurationError(
                 f"{message_prefix} resource was not found "
                 f"(HTTP {status_code}). Check the endpoint and model."
-            )
+            ) from None
 
         if status_code in (408, 504):
             raise AIProviderTimeoutError(
                 f"{message_prefix} timed out (HTTP {status_code})."
-            )
+            ) from None
 
         if status_code == 429:
             raise AIRateLimitError(
                 f"{message_prefix} rate limit exceeded."
-            )
+            ) from None
 
         if status_code in (400, 422):
             raise AIRequestError(
                 f"{message_prefix} rejected the request "
                 f"(HTTP {status_code})."
-            )
+            ) from None
 
         if status_code >= 500:
             raise AIProviderUnavailableError(
                 f"{message_prefix} service is unavailable "
                 f"(HTTP {status_code})."
-            )
+            ) from None
 
         raise AIProviderError(
             f"{message_prefix} failed with HTTP {status_code}."
-        )
+        ) from None
 
     def _normalize_sdk_error(
         self,
@@ -420,22 +420,22 @@ class OpenAIProvider(AIProvider):
         if isinstance(error, APITimeoutError):
             raise AIProviderTimeoutError(
                 f"{self._provider_label} {operation} timed out."
-            ) from error
+            ) from None
 
         if isinstance(error, AuthenticationError):
             raise AIAuthenticationError(
                 f"{self._provider_label} authentication failed."
-            ) from error
+            ) from None
 
         if isinstance(error, RateLimitError):
             raise AIRateLimitError(
                 f"{self._provider_label} rate limit exceeded."
-            ) from error
+            ) from None
 
         if isinstance(error, APIConnectionError):
             raise AIProviderNetworkError(
                 f"Network connection to {self._provider_label} failed."
-            ) from error
+            ) from None
 
         if isinstance(error, APIStatusError):
             self._raise_status_error(
@@ -446,11 +446,11 @@ class OpenAIProvider(AIProvider):
         if isinstance(error, APIError):
             raise AIProviderError(
                 f"An {self._provider_label} API error occurred."
-            ) from error
+            ) from None
 
         raise AIProviderError(
             f"An unexpected {self._provider_label} provider error occurred."
-        ) from error
+        ) from None
 
     async def validate_connection(self) -> None:
         """Check access to the configured model without generating text."""

@@ -194,7 +194,7 @@ class FrontendBridge:
             }
 
         except Exception:
-            logger.exception("Failed to retrieve AI settings.")
+            logger.warning("Failed to retrieve AI settings.")
             return {
                 "success": False,
                 "error": "Failed to retrieve AI settings.",
@@ -269,10 +269,25 @@ class FrontendBridge:
             }
 
         except Exception:
-            logger.exception("Failed to save AI settings.")
+            logger.warning("Failed to save AI settings.")
             return {
                 "success": False,
                 "error": "Failed to save AI settings.",
+            }
+
+    def delete_ai_api_key(self) -> dict[str, Any]:
+        """Delete the saved cloud credential and return to local mode."""
+        if self._ai_configuration_coordinator_provider is None:
+            return {"success": False, "error": "Credential management is unavailable."}
+        try:
+            coordinator = self._ai_configuration_coordinator_provider()
+            self._run_async(coordinator.delete_api_key())
+            return {"success": True}
+        except Exception:
+            logger.warning("Failed to delete the saved AI credential.")
+            return {
+                "success": False,
+                "error": "Could not remove the key. Check your credential store and local runtime.",
             }
 
     def test_ai_connection(self, settings: Mapping[str, Any]) -> dict[str, Any]:

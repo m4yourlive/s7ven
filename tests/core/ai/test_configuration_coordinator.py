@@ -576,3 +576,53 @@ async def test_personality_persists_and_applies_to_conversation_requests(coordin
         assert factory.build(messages).messages[0].content == SEVEN_SYSTEM_PROMPT.content
     finally:
         await parts["engine"].close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_commit", [False, True])
+async def test_remove_key_detaches_cloud_and_preserves_other_providers(
+    coordinator_components, monkeypatch, fail_commit
+):
+    from unittest.mock import Mock
+
+    from seven.core.ai.providers import ProviderRegistry
+
+    parts = coordinator_components
+    coordinator = parts["coordinator"]
+    config_manager = parts["config_manager"]
+    old_provider = parts["initial_provider"]
+    engine = parts["engine"]
+    registry = ProviderRegistry()
+    registry.register(old_provider)
+    monkeypatch.setattr(engine, "_provider_registry", registry)
+    await coordinator.update_settings({"local_runtime": "test-runtime"})
+    cloud = engine.provider
+    original_yaml = parts["config_path"].read_bytes()
+    keys = {"openai": "offline-key", "gemini": "other-key"}
+    store = Mock()
+    store.get_api_key.side_effect = keys.get
+    store.set_api_key.side_effect = keys.__setitem__
+    store.delete_api_key.side_effect = keys.__delitem__
+    monkeypatch.setattr(coordinator, "_credential_store", store)
+    if fail_commit:
+        def reject(candidate):
+            raise RuntimeError("commit failed")
+
+        monkeypatch.setattr(config_manager, "commit_candidate", reject)
+    try:
+        if fail_commit:
+            with pytest.raises(RuntimeError, match="commit failed"):
+                await coordinator.delete_api_key()
+            assert registry.get("openai") is cloud
+            assert engine.provider is cloud
+            assert keys == {"openai": "offline-key", "gemini": "other-key"}
+            assert parts["config_path"].read_bytes() == original_yaml
+        else:
+            await coordinator.delete_api_key()
+            assert isinstance(engine.provider, LocalAIProvider)
+            assert cloud.is_closed
+            assert not registry.has_provider("openai")
+            assert config_manager.prepare_reload().config.ai.api_key is None
+            assert keys == {"gemini": "other-key"}
+    finally:
+        await engine.close()

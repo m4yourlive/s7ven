@@ -83,3 +83,17 @@ def test_custom_service_name(keyring_mock):
     keyring_mock.set_password.assert_called_once_with(
         "S7VEN Test", "openai", "test-key"
     )
+
+@pytest.mark.parametrize("api_key", ["key\r\ninjected", "\tkey", "key with space", "kéy", None])
+def test_rejects_invalid_http_credentials(store, keyring_mock, api_key):
+    with pytest.raises(ValueError, match="API key"):
+        store.set_api_key("openai", api_key)
+    keyring_mock.set_password.assert_not_called()
+
+
+def test_keyring_error_does_not_expose_backend_details(store, keyring_mock):
+    keyring_mock.set_password.side_effect = RuntimeError("backend echoed test-secret")
+    with pytest.raises(RuntimeError, match="Could not save") as failure:
+        store.set_api_key("openai", "test-secret")
+    assert "test-secret" not in str(failure.value)
+    assert failure.value.__suppress_context__

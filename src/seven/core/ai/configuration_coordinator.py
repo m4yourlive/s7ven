@@ -177,7 +177,7 @@ class AIConfigurationCoordinator:
 
         saved = self._config_manager.config.ai
         if api_key:
-            key = api_key.strip()
+            key = CredentialStore.normalize_api_key(api_key)
         elif config.provider != saved.provider or config.api_base_url != saved.api_base_url:
             raise AIConfigurationError(
                 "Enter an API key to test a different provider or endpoint."
@@ -193,10 +193,16 @@ class AIConfigurationCoordinator:
         finally:
             await provider.close()
 
+    async def delete_api_key(self) -> None:
+        """Forget the saved cloud provider key and return to local mode."""
+        await self.update_settings({"mode": "local"}, _delete_key=True)
+
     async def update_settings(
         self,
         updates: dict[str, Any],
         api_key: str | None = None,
+        *,
+        _delete_key: bool = False,
     ) -> AIProvider:
         """Validate, persist, and activate updated AI settings."""
 
@@ -221,16 +227,14 @@ class AIConfigurationCoordinator:
                     normalized_updates
                 )
                 ai_config = AIConfig.model_validate(validated_data)
-            except Exception as exc:
-                raise AIConfigurationError(
-                    f"Invalid AI settings: {exc}"
-                ) from exc
+            except Exception:
+                raise AIConfigurationError("Invalid AI settings.") from None
 
             if api_key is not None:
-                if not isinstance(api_key, str) or not api_key.strip():
-                    raise AIConfigurationError(
-                        "API key cannot be empty."
-                    )
+                try:
+                    api_key = CredentialStore.normalize_api_key(api_key)
+                except ValueError as exc:
+                    raise AIConfigurationError(str(exc)) from None
                 if self._credential_store is None:
                     raise AIConfigurationError(
                         "Credential storage is unavailable."
@@ -239,8 +243,19 @@ class AIConfigurationCoordinator:
             provider_name = ai_config.provider.strip().casefold()
             mode = ai_config.mode.strip().casefold()
 
+            saved = self._config_manager.config.ai
+            if _delete_key and (api_key is not None or provider_name != saved.provider or mode != "local"):
+                raise AIConfigurationError("Invalid credential deletion request.")
+            if mode == "api" and api_key is None and (
+                provider_name != saved.provider or ai_config.api_base_url != saved.api_base_url
+            ):
+                raise AIConfigurationError("Enter an API key for the new provider or endpoint.")
+
             previous_key = None
             key_changed = False
+            retired = None
+            registry = self._engine.provider_registry
+            previous_provider = self._engine.provider
 
             if api_key is not None and mode == "api":
                 try:
@@ -257,11 +272,20 @@ class AIConfigurationCoordinator:
                         "Failed to save provider credentials."
                     ) from None
 
+            if _delete_key and self._credential_store is not None:
+                try:
+                    previous_key = self._credential_store.get_api_key(provider_name)
+                    if previous_key is not None:
+                        self._credential_store.delete_api_key(provider_name)
+                        key_changed = True
+                except Exception:
+                    raise AIConfigurationError("Failed to delete provider credentials.") from None
+
             new_provider = None
             previous_yaml = None
 
             try:
-                if key_changed:
+                if key_changed or _delete_key:
                     ai_config = ai_config.model_copy(update={"api_key": None})
                 new_provider = self._build_provider(ai_config)
                 self._engine._validate_provider(new_provider)
@@ -273,7 +297,7 @@ class AIConfigurationCoordinator:
                 )
 
                 self._config_manager.save_ai_configuration(
-                    normalized_updates, remove_legacy_api_key=key_changed
+                    normalized_updates, remove_legacy_api_key=key_changed or _delete_key
                 )
 
                 candidate = self._config_manager.prepare_reload()
@@ -285,6 +309,12 @@ class AIConfigurationCoordinator:
                     )
 
                 def commit_configuration() -> None:
+                    nonlocal retired
+                    if _delete_key and registry is not None and registry.has_provider(provider_name):
+                        registered_provider = registry.get(provider_name)
+                        if registered_provider is not new_provider:
+                            retired = registry.unregister(provider_name)
+
                     self._request_factory.update_config(committed_config)
                     try:
                         self._config_manager.commit_candidate(candidate)
@@ -300,6 +330,8 @@ class AIConfigurationCoordinator:
                 )
 
             except BaseException:
+                if retired is not None and registry is not None:
+                    registry.register(retired)
                 if previous_yaml is not None:
                     try:
                         temporary_path = (
@@ -339,7 +371,20 @@ class AIConfigurationCoordinator:
 
                 raise
 
+            if (_delete_key or key_changed) and previous_provider.name == provider_name:
+                if previous_provider is not retired:
+                    await self._close_retired_provider(previous_provider)
+            if retired is not None:
+                await self._close_retired_provider(retired)
             return new_provider
+
+    @staticmethod
+    async def _close_retired_provider(provider: AIProvider) -> None:
+        try:
+            await provider.close()
+        except Exception:
+            # The provider is detached. Engine shutdown can retry cleanup.
+            pass
 
     def _resolve_api_key(
         self,
