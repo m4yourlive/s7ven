@@ -23,6 +23,7 @@ logs/*
 dist/
 build/
 installer/*.exe
+installer/*.exe.sha256
 
 # Local database
 *.db

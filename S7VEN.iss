@@ -1,12 +1,14 @@
 
 #define MyAppName "S7VEN"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.3.0"
 #define MyAppPublisher "S7VEN"
 
 [Setup]
 AppId={{B7C9D8E1-4A62-4F35-9D81-2C7E6A5B103F}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+VersionInfoVersion={#MyAppVersion}
+VersionInfoProductVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 
 DefaultDirName={autopf}\S7VEN

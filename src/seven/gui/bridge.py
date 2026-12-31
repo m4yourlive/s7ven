@@ -48,7 +48,7 @@ from dataclasses import asdict
 
 from seven.core.ai.discovery.ollama_discovery import OllamaModelDiscovery
 from seven.core.ai.exceptions import AIAuthenticationError, AIRateLimitError
-from seven.core.config.config_schema import AIConfig
+from seven.core.config.config_schema import AIConfig, AppIdentityConfig
 
 from seven.core.ai.models import AIMessage, GenerationResponse, MessageRole
 
@@ -134,7 +134,7 @@ class FrontendBridge:
         """Return basic application information."""
         return {
             "name": "S7VEN",
-            "version": "0.2.0",
+            "version": AppIdentityConfig().version,
             "status": "ready",
         }
 

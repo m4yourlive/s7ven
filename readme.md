@@ -42,12 +42,12 @@ S7VEN is a Windows desktop AI companion designed to bring conversations, memory,
 
 S7VEN combines cloud-based and local AI providers with a desktop interface, persistent conversation history, memory management, and optional voice capabilities.
 
-The project is currently in its early development stage. This first public release introduces the core application and its initial capabilities.
+The project is currently in its early development stage. Version 0.3.0 expands provider selection, model configuration, and assistant preferences.
 
 ## Features
 
 - **AI Conversations** — Interact with AI through a dedicated desktop interface.
-- **Multiple AI Providers** — Supports OpenAI and locally hosted models through Ollama.
+- **Multiple AI Providers** — Supports OpenAI, Gemini, xAI Grok, compatible cloud endpoints, Ollama, and llama.cpp.
 - **Conversation History** — Keep and manage previous conversations.
 - **Memory System** — Store and manage information used to provide conversational context.
 - **Voice Interaction** — Optional local speech-to-text and text-to-speech support.
@@ -55,301 +55,52 @@ The project is currently in its early development stage. This first public relea
 - **AI-powered Tools** — Includes filesystem, scheduling, background task, and workflow capabilities.
 - **Local Data Storage** — Uses SQLite for application data.
 
-## Screenshots
+## Installation
 
-Screenshots will be added in a future documentation update.
-
-# S7VEN v0.1.0 — Installation & Setup Guide
-
-This guide explains how to install S7VEN v0.1.0 on Windows and configure its local AI runtime using Ollama and Qwen 3.5.
-
-No Python installation, Git installation, or OpenAI API key is required.
-
-## 1. Download S7VEN
-
-1. Open the [S7VEN v0.1.0 GitHub Release](https://github.com/m4yourlive/s7ven/releases/tag/v0.1.0).
-2. Download these two files:
-   - `S7VEN-Setup.exe`
-   - `SHA256SUMS.txt`
-
-Always download S7VEN from the official GitHub repository.
-
-### Verify the installer
-
-Before running the installer, open PowerShell in the download folder and execute:
+S7VEN v0.3.0 is in release preparation. The Windows x64 build workflow produces
+`S7VEN-Setup.exe` and a matching `.sha256` file. Use the checksum supplied with
+the exact installer you plan to run.
 
 ```powershell
-(Get-FileHash .\S7VEN-Setup.exe -Algorithm SHA256).Hash.ToLower()
+Get-FileHash .\S7VEN-Setup.exe -Algorithm SHA256
+Get-Content .\S7VEN-Setup.exe.sha256
 ```
 
-Compare the result with the hash in `SHA256SUMS.txt`.
-
-Expected SHA-256 for v0.1.0:
-
-```text
-6b3e960632773cd2d086963191779e3cd61b203df6142a6d2052264e7e56d5ca
-```
-
-Do not install the file if the checksum does not match.
-
-## 2. Install S7VEN
-
-1. Double-click `S7VEN-Setup.exe`.
-2. Follow the installation wizard.
-3. Complete the installation.
-4. Launch S7VEN.
-
-### Windows SmartScreen Notice
-
-S7VEN v0.1.0 is not digitally signed with a commercial code-signing certificate.
-
-Windows may display a "Windows protected your PC" warning or identify the publisher as unknown.
-
-This is an application publisher reputation warning, not confirmation of malware.
-
-Only consider proceeding after verifying that:
-- The installer came from the official S7VEN GitHub Release.
-- The SHA-256 checksum matches the published value.
-
-Never disable Windows Defender or ignore an actual malware detection.
-
-## 3. Install Ollama
-
-S7VEN v0.1.0 uses Ollama to run its local AI model.
-
-1. Visit the official [Ollama for Windows download page](https://ollama.com/download/windows).
-2. Download the Windows installer.
-3. Run the installer and complete the setup.
-4. Open Ollama from the Windows Start menu if it is not already running.
-
-Ollama provides a local API at:
-
-```text
-http://localhost:11434
-```
-
-## 4. Download the Qwen AI Model
-
-S7VEN v0.1.0 is preconfigured to use:
-
-**Qwen 3.5 4B**
-
-Open PowerShell and run:
-
-```powershell
-ollama pull qwen3.5:4b
-```
-
-Wait for the model download to finish. The model requires approximately 3.3–4.0 GB of storage.
-
-Verify that the model is installed:
-
-```powershell
-ollama list
-```
-
-You should see:
-
-```text
-qwen3.5:4b
-```
-
-### Test the model
-
-Run:
-
-```powershell
-ollama run qwen3.5:4b
-```
-
-Enter a simple prompt:
-
-```text
-Hello! Introduce yourself briefly.
-```
-
-If Qwen responds, the local AI model is working.
-
-Press `Ctrl+C` to exit the interactive session.
-
-## 5. Launch S7VEN
-
-After installing Ollama and downloading Qwen:
-
-1. Make sure Ollama is running.
-2. Launch S7VEN.
-3. Open the Conversations section.
-4. Send a test message.
-
-S7VEN v0.1.0 already includes the following local AI configuration:
-
-| Setting | Value |
-|---|---|
-| AI Mode | `local` |
-| Provider | `ollama` |
-| Model | `qwen3.5:4b` |
-| API Base URL | `http://localhost:11434/v1` |
-| Request Timeout | `60` seconds |
-
-No manual provider configuration is required for the default setup.
-
-## 6. Troubleshooting
-
-### Ollama command is not recognized
-
-Close and reopen PowerShell after installing Ollama.
-
-Then check:
-
-```powershell
-ollama --version
-```
-
-### S7VEN cannot connect to Ollama
-
-Make sure Ollama is running.
-
-Check its local API:
-
-```powershell
-Invoke-RestMethod -Uri "http://localhost:11434/v1/models"
-```
-
-The response should include the installed local model.
-
-### Model not found
-
-Download the required model again:
-
-```powershell
-ollama pull qwen3.5:4b
-```
-
-Check the exact model name:
-
-```powershell
-ollama list
-```
-
-### AI responses are slow
-
-Local inference speed depends on your processor, available memory, GPU support, and model configuration.
-
-The first response may take longer because Ollama needs to load the model into memory.
-
-For the default Qwen 3.5 4B configuration, 16 GB RAM or more is recommended.
-
-## 7. Privacy & Local AI
-
-S7VEN uses a locally running Ollama instance for its default AI configuration.
-
-With the default local setup:
-- AI inference runs on your own computer.
-- Requests are sent to the local Ollama endpoint.
-- No OpenAI API key is required.
-- Downloading Ollama and the model requires an internet connection.
-
-Other online integrations or connected services may still require internet access.
-
-## Useful Links
-
-- [S7VEN GitHub Repository](https://github.com/m4yourlive/s7ven)
-- [S7VEN v0.1.0 Release](https://github.com/m4yourlive/s7ven/releases/tag/v0.1.0)
-- [Ollama for Windows](https://ollama.com/download/windows)
-- [Qwen 3.5 Model Library](https://ollama.com/library/qwen3.5)
-
-## System Requirements
-
-S7VEN v0.1.0 runs on Windows and uses Ollama to run its default local AI model, Qwen 3.5.
-
-### Operating System
-- Windows 10 or later (64-bit).
-
-### Hardware Requirements
-
-| Component | Minimum | Recommended |
-|---|---|---|
-| Processor | Modern 64-bit CPU, 4 cores | 6 cores or more |
-| Memory | 8 GB (with Qwen 3.5 2B and configuration change) |  16 GB or more (default 4B model) |
-| Storage | 10 GB available space | SSD with 15 GB or more available |
-| Graphics | Integrated graphics supported | Compatible dedicated GPU for acceleration |
-| Internet | Required for initial downloads | Stable broadband connection |
-
-**AI Model Requirements**
-
-S7VEN v0.1.0 is preconfigured to use `qwen3.5:4b`, which requires approximately 3.3–4.0 GB of model storage.
-
-- 16 GB RAM is recommended for the default Qwen 3.5 4B model.
-- Systems with 8 GB RAM should use a smaller model, such as Qwen 3.5 2B, with a corresponding model configuration change.
-- A dedicated GPU is optional. Ollama can run models using the CPU, although response generation may be slower.
-
-Actual performance depends on CPU, available memory, GPU compatibility, and context length.
-
-### AI Runtime
-
-- [Ollama for Windows](https://ollama.com/download/windows)
-- Default model: `qwen3.5:4b`
-- Local API endpoint: `http://localhost:11434/v1`
-
-See the [Installation Guide](docs/INSTALLATION.md) for the complete setup instructions.
-
-## Security & Windows SmartScreen
-
-S7VEN v0.1.0 is currently distributed without a commercial code-signing certificate.
-
-Windows SmartScreen may display a "Windows protected your PC" warning because the application publisher has not been verified.
-
-This warning does not automatically indicate that the application contains malware.
-
-For your safety:
-
-- Download S7VEN only from the [official GitHub Releases](https://github.com/m4yourlive/s7ven/releases) page.
-- Verify the installer using the published SHA-256 checksum.
-- Do not install files obtained from unofficial sources.
-- Never disable Windows Defender or other antivirus protection to install S7VEN.
-
-Only proceed if you have verified the download and trust its source.
-
-**Official Release:** https://github.com/m4yourlive/s7ven/releases
+The installer is unsigned and Windows SmartScreen may warn before execution.
+Keep the installer and checksum together and verify the source before running it.
 
 ## AI Provider Setup
 
-S7VEN supports two initial provider options:
+Open **Settings → AI Configuration**. Select Cloud AI or Local AI, choose a
+provider or runtime, enter the model identifier, test the connection, then save.
 
-### OpenAI
+- **OpenAI, Gemini, and xAI Grok** use their default service URLs when the API
+  base URL is empty. For a custom OpenAI-compatible service, enter its base URL.
+- **Ollama** accepts the local server URL, typically `http://localhost:11434`.
+  Start Ollama and install a model, then use **Discover Models**.
+- **llama.cpp** uses a running `llama-server`, typically at `http://localhost:8080`.
+  Enter the model alias served by that instance.
 
-Requires an OpenAI API key and an internet connection. API usage may incur charges.
+Cloud keys are stored in the system credential store. Removing a saved key
+clears it from this device. Use the provider's account console to revoke it at
+the source. Conversations and memory use local SQLite storage. The selected
+provider receives the prompt and context needed to answer a request.
 
-### Ollama
+## Development and Windows Build
 
-Allows S7VEN to connect to locally hosted AI models through Ollama.
+Use Python 3.12, uv, and Git LFS. Hydrate the Piper ONNX model before packaging.
 
-Install Ollama separately, download a compatible model, and configure the provider in S7VEN.
+```powershell
+git lfs pull --include="data/voice/models/en_US-lessac-medium.onnx"
+uv sync --frozen --no-install-project
+$env:PYTHONPATH = "src"
+uv run --no-sync python __main__.py
+```
 
-## Voice Support
-
-Voice capabilities are optional and use local speech processing components:
-
-- **Speech-to-Text:** faster-whisper
-- **Text-to-Speech:** Piper
-
-Voice availability and performance depend on the installed components and system resources.
-
-## Data & Privacy
-
-S7VEN is designed to support local data storage and local AI workflows.
-
-Application data is stored in the user's local application data directory. Cloud AI providers may process submitted prompts and conversation content according to their respective privacy policies.
-
-Users should review their selected provider's data policies before sending sensitive information.
-
-## Development Status
-
-**Version:** 0.1.0  
-**Release:** First Public Release  
-**Stability:** Early-stage
-
-S7VEN is actively evolving. Some capabilities may have limitations, and interfaces or configurations may change in future releases.
+On a Windows x64 build machine, install Inno Setup 6 and run the commands from
+`.github/workflows/build-windows.yml` in PowerShell. Verify app startup, Settings,
+keyring access, and the bundled Piper voice on Windows before distribution.
+Save the installer and its generated checksum from the same build.
 
 ## Roadmap
 
