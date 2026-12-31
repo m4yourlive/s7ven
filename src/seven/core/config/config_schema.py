@@ -51,7 +51,13 @@ class AIConfig(StrictConfigModel):
     local_runtime: str = "ollama"
     local_model: str = "llama3.2"
     local_model_path: Path | None = None
-    local_base_url: str | None = "http://localhost:11434"
+    local_base_url: str | None = Field(
+        default_factory=lambda data: (
+            "http://localhost:8080"
+            if data.get("local_runtime") == "llama.cpp"
+            else "http://localhost:11434"
+        )
+    )
     local_request_timeout: float = Field(default=120.0, gt=0)
 
     # Shared generation configuration

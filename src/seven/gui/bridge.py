@@ -293,6 +293,8 @@ class FrontendBridge:
                         "name": model.name,
                         "provider": model.provider,
                         "source": model.source,
+                        "size_bytes": getattr(model, "size_bytes", None),
+                        "family": getattr(model, "family", None),
                     }
                     for model in result.models
                 ],

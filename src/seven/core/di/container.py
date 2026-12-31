@@ -28,6 +28,7 @@ from seven.core.ai.providers.adapter_registry import (
     create_default_provider_adapter_registry,
 )
 from seven.core.ai.request_factory import GenerationRequestFactory
+from seven.core.ai.runtimes.llama_cpp_runtime import LlamaCppRuntime
 from seven.core.ai.runtimes import LocalRuntimeFactory, OllamaRuntime
 from seven.core.config import AppConfig, ConfigurationManager, CredentialStore
 from seven.core.config.config_schema import AIConfig
@@ -255,6 +256,7 @@ def create_local_runtime_factory() -> LocalRuntimeFactory:
     """Create the registry of supported local runtime builders."""
     factory = LocalRuntimeFactory()
     factory.register("ollama", OllamaRuntime)
+    factory.register("llama.cpp", LlamaCppRuntime)
     return factory
 
 

@@ -99,3 +99,41 @@ def test_discovery_rejects_invalid_base_url():
 def test_discovery_rejects_invalid_timeout():
     with pytest.raises(ValueError, match="Timeout"):
         OllamaModelDiscovery(timeout=0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "status", "metadata"),
+    [
+        ({"models": [
+            {"name": " a ", "size": 0, "details": {"family": " qwen "}},
+            {"name": "a"}, {"name": "b", "size": True, "details": []},
+        ]}, "available", [("a", 0, "qwen"), ("b", None, None)]),
+        ({"models": {}}, "error", []),
+    ],
+)
+async def test_discovery_health_and_metadata(payload, status, metadata):
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+    discovery = OllamaModelDiscovery(
+        client_factory=lambda **kwargs: httpx.AsyncClient(transport=transport, **kwargs)
+    )
+    result = await discovery.discover()
+    assert result.status == status
+    assert [(m.id, m.size_bytes, m.family) for m in result.models] == metadata
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("code", "payload", "expected"),
+    [(200, {"version": "0.6"}, "available"), (200, {}, "error"), (503, {}, "unavailable")],
+)
+async def test_health_probes_only_the_version_endpoint(code, payload, expected):
+    def respond(request):
+        assert request.method == "GET"
+        assert request.url.path == "/api/version"
+        return httpx.Response(code, json=payload)
+
+    discovery = OllamaModelDiscovery(
+        client_factory=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond), **kw)
+    )
+    assert (await discovery.check_health()).status == expected

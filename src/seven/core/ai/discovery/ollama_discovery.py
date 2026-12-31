@@ -45,8 +45,31 @@ class OllamaModelDiscovery:
         self._timeout = float(timeout)
         self._client_factory = client_factory or httpx.AsyncClient
 
+    async def check_health(self) -> ProviderDiscoveryResult:
+        """Probe the Ollama server without loading a model."""
+        try:
+            async with self._client_factory(
+                base_url=self._base_url, timeout=httpx.Timeout(self._timeout),
+            ) as client:
+                response = await client.get("/api/version")
+                response.raise_for_status()
+                payload = response.json()
+            version = payload.get("version") if isinstance(payload, dict) else None
+            if not isinstance(version, str) or not version.strip():
+                raise ValueError("Invalid version")
+        except httpx.HTTPError:
+            return ProviderDiscoveryResult(
+                "ollama", "local", "unavailable", error="Ollama health check failed."
+            )
+        except ValueError:
+            return ProviderDiscoveryResult(
+                "ollama", "local", "error", error="Invalid Ollama version response."
+            )
+        return ProviderDiscoveryResult("ollama", "local", "available")
+
     async def discover(self) -> ProviderDiscoveryResult:
         """Retrieve installed models from the Ollama tags endpoint."""
+        status = "unavailable"
         try:
             async with self._client_factory(
                 base_url=self._base_url,
@@ -66,6 +89,7 @@ class OllamaModelDiscovery:
 
             models: list[DiscoveredModel] = []
 
+            seen: set[str] = set()
             for item in raw_models:
                 if not isinstance(item, dict):
                     continue
@@ -77,12 +101,21 @@ class OllamaModelDiscovery:
 
                 normalized_name = model_name.strip()
 
+                if normalized_name in seen:
+                    continue
+                seen.add(normalized_name)
+                size = item.get("size")
+                details = item.get("details")
+                family = details.get("family") if isinstance(details, dict) else None
+
                 models.append(
                     DiscoveredModel(
                         id=normalized_name,
                         name=normalized_name,
                         provider="ollama",
                         source="local",
+                        size_bytes=size if type(size) is int and size >= 0 else None,
+                        family=family.strip() or None if isinstance(family, str) else None,
                     )
                 )
 
@@ -102,7 +135,11 @@ class OllamaModelDiscovery:
         except httpx.HTTPStatusError as exc:
             error = f"Ollama returned HTTP {exc.response.status_code}."
 
-        except (httpx.TransportError, ValueError):
+        except ValueError:
+            status = "error"
+            error = "Ollama returned an invalid model list."
+
+        except httpx.TransportError:
             error = "Ollama discovery failed due to an invalid response or network error."
 
         except Exception:
@@ -111,6 +148,6 @@ class OllamaModelDiscovery:
         return ProviderDiscoveryResult(
             provider="ollama",
             source="local",
-            status="unavailable",
+            status=status,
             error=error,
         )
