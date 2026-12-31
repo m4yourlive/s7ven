@@ -433,6 +433,14 @@ class OpenAIProvider(AIProvider):
             f"An unexpected {self._provider_label} provider error occurred."
         ) from error
 
+    async def validate_connection(self) -> None:
+        """Check access to the configured model without generating text."""
+        self._ensure_open()
+        try:
+            await self._client.models.retrieve(self._model)
+        except Exception as exc:
+            self._normalize_sdk_error(exc, operation="connection validation")
+
     async def generate(
         self,
         request: GenerationRequest,

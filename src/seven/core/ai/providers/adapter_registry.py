@@ -244,6 +244,14 @@ def _build_openai_compatible(
     )
 
 
+def _build_native(provider_type):
+    def build(config: AIConfig, api_key: str) -> AIProvider:
+        if config.api_base_url:
+            return _build_openai_compatible(config, api_key)
+        return provider_type(api_key, config.model, config.request_timeout)
+    return build
+
+
 def create_default_provider_adapter_registry() -> ProviderAdapterRegistry:
     """Create the backward-compatible default API adapter registry."""
     registry = ProviderAdapterRegistry()
@@ -256,6 +264,12 @@ def create_default_provider_adapter_registry() -> ProviderAdapterRegistry:
             requires_base_url=False,
         ),
     )
+
+    from seven.core.ai.providers.native_cloud import GeminiProvider, GrokProvider, XAIProvider
+
+    registry.register("gemini", _build_native(GeminiProvider))
+    registry.register("grok", _build_native(GrokProvider))
+    registry.register("xai", _build_native(XAIProvider))
 
     registry.register_fallback(
         _build_openai_compatible,
